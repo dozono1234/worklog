@@ -113,7 +113,7 @@
     background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);
     border-radius:8px;padding:10px 12px;margin-bottom:6px;cursor:pointer;
   }
-  .entry.ongoing{cursor:default;}
+  .entry.ongoing{cursor:pointer;}
   .entry-main{display:flex;align-items:baseline;gap:8px;}
   .entry .stime{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--accent);flex-shrink:0;width:44px;}
   .entry .name{font-size:14px;font-weight:600;flex:1;}
@@ -126,7 +126,8 @@
   .time-fields{display:flex;gap:8px;}
   .time-fields .edit-field{flex:1;}
   .edit-panel input[type="time"],
-  .edit-panel input[type="text"]{
+  .edit-panel input[type="text"],
+  .edit-panel select{
     width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 8px;font-size:13px;
     font-family:inherit;background:var(--paper);color:var(--ink);
   }
@@ -329,6 +330,7 @@ let current = null; // {item, start}
 const entriesCache = {}; // dateKey -> array of {item,start,end,note}
 let storageOK = true;
 let editingIndex = null;
+let editingCurrent = false;
 let showItemEditor = false;
 let editingItemName = null; // item currently being renamed in the editor panel
 let showPeriodPanel = false;
@@ -473,7 +475,7 @@ async function switchTo(item){
     const d = new Date(current.start);
     const key = dateKey(d);
     if(entriesCache[key]===undefined) entriesCache[key] = [];
-    entriesCache[key].push({item: current.item, start: current.start, end: now, note: ''});
+    entriesCache[key].push({item: current.item, start: current.start, end: now, note: current.note || ''});
     persistEntries(d, entriesCache[key]);
   }
   if(item !== null && PUNCH_ITEMS.includes(item)){
@@ -489,6 +491,7 @@ async function switchTo(item){
   }
   persistCurrent(current);
   editingIndex = null;
+  editingCurrent = false;
   render();
 }
 
@@ -515,23 +518,68 @@ async function deleteEntry(index){
 
 function openEdit(index){
   editingIndex = (editingIndex===index) ? null : index;
+  if(editingIndex!==null) editingCurrent = false;
   render();
 }
 
-async function saveEdit(index, startStr, endStr, note){
+function openCurrentEdit(){
+  editingCurrent = !editingCurrent;
+  if(editingCurrent) editingIndex = null;
+  render();
+}
+
+async function saveCurrentEdit(item, startStr, note){
+  if(!current) return;
+  if(!items.includes(item)) return;
+  const newStart = timeStrToTs(viewDate, startStr);
+  if(newStart > nowForViewDate()){
+    render(true);
+    return;
+  }
+  if(PUNCH_ITEMS.includes(item)){
+    // changing an ongoing record to a punch item (出社/退社) ends it as an instant marker
+    const d = new Date(newStart);
+    const key = dateKey(d);
+    const entries = await fetchEntries(d);
+    entries.push({item: item, start: newStart, end: newStart, note: note.trim()});
+    entries.sort((a,b)=> a.start - b.start);
+    entriesCache[key] = entries;
+    persistEntries(d, entries);
+    current = null;
+    persistCurrent(current);
+    editingCurrent = false;
+    render();
+    return;
+  }
+  current.item = item;
+  current.start = newStart;
+  current.note = note.trim();
+  persistCurrent(current);
+  editingCurrent = false;
+  render();
+}
+
+async function saveEdit(index, item, startStr, endStr, note){
   const key = dateKey(viewDate);
   const entries = await fetchEntries(viewDate);
   const e = entries[index];
   if(!e) return;
+  if(!items.includes(item)) return;
   const newStart = timeStrToTs(viewDate, startStr);
-  const newEnd = timeStrToTs(viewDate, endStr);
-  if(newEnd <= newStart){
+  let newEnd = timeStrToTs(viewDate, endStr);
+  if(PUNCH_ITEMS.includes(item)){
+    // punch items (出社/退社) are instant markers: store end === start so they show as 打刻
+    newEnd = newStart;
+  }else if(newEnd < newStart){
+    // end === start is allowed: it saves as a 0-minute record, shown as 打刻
     render(true);
     return;
   }
+  e.item = item;
   e.start = newStart;
   e.end = newEnd;
   e.note = note.trim();
+  entries.sort((a,b)=> a.start - b.start);
   entriesCache[key] = entries;
   persistEntries(viewDate, entries);
   editingIndex = null;
@@ -772,22 +820,27 @@ async function render(showTimeWarning){
       if(editingIndex===idx){
         const panel = document.createElement('div');
         panel.className = 'edit-panel';
+        const itemOptions = items.map(n =>
+          '<option value="'+esc(n)+'"'+(n===e.item ? ' selected' : '')+'>'+esc(n)+'</option>'
+        ).join('');
         panel.innerHTML =
+          '<div class="edit-field"><label>項目</label><select class="fitem">'+itemOptions+'</select></div>'+
           '<div class="time-fields">'+
             '<div class="edit-field"><label>開始</label><input type="time" class="fstart" value="'+fmtTime(e.start)+'"></div>'+
             '<div class="edit-field"><label>終了</label><input type="time" class="fend" value="'+fmtTime(e.end)+'"></div>'+
           '</div>'+
           '<div class="edit-field"><label>詳細メモ</label><input type="text" class="fnote" placeholder="詳細メモ" value="'+esc(e.note||'')+'"></div>'+
-          (showTimeWarning ? '<div class="edit-warn">終了は開始より後の時刻にしてください</div>' : '')+
+          (showTimeWarning ? '<div class="edit-warn">終了は開始より前の時刻にはできません</div>' : '')+
           '<div class="edit-actions">'+
             '<button type="button" class="save">保存</button>'+
             '<button type="button" class="cancel">閉じる</button>'+
             '<button type="button" class="delete">この記録を削除</button>'+
           '</div>';
+        const fitem = panel.querySelector('.fitem');
         const fstart = panel.querySelector('.fstart');
         const fend = panel.querySelector('.fend');
         const fnote = panel.querySelector('.fnote');
-        panel.querySelector('.save').addEventListener('click', ()=> saveEdit(idx, fstart.value, fend.value, fnote.value));
+        panel.querySelector('.save').addEventListener('click', ()=> saveEdit(idx, fitem.value, fstart.value, fend.value, fnote.value));
         panel.querySelector('.cancel').addEventListener('click', ()=> { editingIndex=null; render(); });
         panel.querySelector('.delete').addEventListener('click', ()=> deleteEntry(idx));
         div.appendChild(panel);
@@ -802,7 +855,32 @@ async function render(showTimeWarning){
           '<span class="stime">'+fmtTime(current.start)+'</span>'+
           '<span class="name">'+esc(current.item)+'</span>'+
           '<span class="dur">記録中</span>'+
-        '</div>';
+        '</div>' + (editingCurrent ? '' : '<div class="note placeholder">タップして編集</div>');
+      div.querySelector('.entry-main').addEventListener('click', ()=> openCurrentEdit());
+      const curNoteEl = div.querySelector('.note');
+      if(curNoteEl) curNoteEl.addEventListener('click', ()=> openCurrentEdit());
+      if(editingCurrent){
+        const panel = document.createElement('div');
+        panel.className = 'edit-panel';
+        const curItemOptions = items.map(n =>
+          '<option value="'+esc(n)+'"'+(n===current.item ? ' selected' : '')+'>'+esc(n)+'</option>'
+        ).join('');
+        panel.innerHTML =
+          '<div class="edit-field"><label>項目</label><select class="fitem">'+curItemOptions+'</select></div>'+
+          '<div class="edit-field"><label>開始</label><input type="time" class="fstart" value="'+fmtTime(current.start)+'"></div>'+
+          '<div class="edit-field"><label>詳細メモ</label><input type="text" class="fnote" placeholder="詳細メモ" value="'+esc(current.note||'')+'"></div>'+
+          (showTimeWarning ? '<div class="edit-warn">開始は現在時刻より前の時刻にしてください</div>' : '')+
+          '<div class="edit-actions">'+
+            '<button type="button" class="save">保存</button>'+
+            '<button type="button" class="cancel">閉じる</button>'+
+          '</div>';
+        const cfitem = panel.querySelector('.fitem');
+        const cfstart = panel.querySelector('.fstart');
+        const cfnote = panel.querySelector('.fnote');
+        panel.querySelector('.save').addEventListener('click', ()=> saveCurrentEdit(cfitem.value, cfstart.value, cfnote.value));
+        panel.querySelector('.cancel').addEventListener('click', ()=> { editingCurrent=false; render(); });
+        div.appendChild(panel);
+      }
       logList.appendChild(div);
     }
   }
