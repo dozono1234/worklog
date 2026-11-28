@@ -137,6 +137,9 @@
   .edit-actions .cancel{background:none;color:var(--muted);}
   .edit-actions .delete{background:none;color:var(--danger);margin-left:auto;}
   .edit-warn{font-size:11.5px;color:var(--danger);margin-top:4px;}
+  .note-chips{display:flex;flex-wrap:wrap;gap:6px;margin:-2px 0 8px;}
+  .note-chips button{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:999px;padding:5px 10px;font-size:12px;cursor:pointer;font-family:inherit;}
+  .note-chips button:active{background:var(--accent-soft);}
   .empty{color:var(--muted);font-size:13px;padding:18px 4px;text-align:center;}
   .summary{margin-top:18px;padding-top:12px;border-top:1px solid var(--line);}
   .summary h2{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600;}
@@ -516,6 +519,52 @@ async function deleteEntry(index){
   render();
 }
 
+// past notes used for the same item, newest first, collected from all saved days on this device
+function pastNotesFor(item, limit){
+  const out = [];
+  const seen = new Set();
+  const keys = [];
+  try{
+    for(let i=0;i<window.localStorage.length;i++){
+      const k = window.localStorage.key(i);
+      if(k && k.indexOf(LS_PREFIX+'entries:')===0) keys.push(k);
+    }
+  }catch(e){ return out; }
+  keys.sort().reverse();
+  for(const k of keys){
+    let arr = null;
+    try{ arr = JSON.parse(window.localStorage.getItem(k)); }catch(e){ arr = null; }
+    if(!Array.isArray(arr)) continue;
+    for(let i=arr.length-1;i>=0;i--){
+      const e = arr[i];
+      if(e && e.item===item && e.note && e.note.trim() && !seen.has(e.note)){
+        seen.add(e.note);
+        out.push(e.note);
+        if(limit && out.length>=limit) return out;
+      }
+    }
+  }
+  return out;
+}
+
+// fills the .note-chips row in an edit panel with past notes for the selected item; tapping one fills the note field
+function wireNoteChips(panel, itemSelect, noteInput){
+  const chipsEl = panel.querySelector('.note-chips');
+  if(!chipsEl) return;
+  function refresh(){
+    const notes = pastNotesFor(itemSelect.value, 6).filter(n => n !== noteInput.value);
+    chipsEl.innerHTML = notes.map(n =>
+      '<button type="button" class="note-chip" data-note="'+esc(n)+'">'+esc(n)+'</button>'
+    ).join('');
+    chipsEl.style.display = notes.length ? '' : 'none';
+    chipsEl.querySelectorAll('.note-chip').forEach(b =>
+      b.addEventListener('click', ()=>{ noteInput.value = b.dataset.note; })
+    );
+  }
+  itemSelect.addEventListener('change', refresh);
+  refresh();
+}
+
 function openEdit(index){
   editingIndex = (editingIndex===index) ? null : index;
   if(editingIndex!==null) editingCurrent = false;
@@ -830,6 +879,7 @@ async function render(showTimeWarning){
             '<div class="edit-field"><label>終了</label><input type="time" class="fend" value="'+fmtTime(e.end)+'"></div>'+
           '</div>'+
           '<div class="edit-field"><label>詳細メモ</label><input type="text" class="fnote" placeholder="詳細メモ" value="'+esc(e.note||'')+'"></div>'+
+          '<div class="note-chips"></div>'+
           (showTimeWarning ? '<div class="edit-warn">終了は開始より前の時刻にはできません</div>' : '')+
           '<div class="edit-actions">'+
             '<button type="button" class="save">保存</button>'+
@@ -840,6 +890,7 @@ async function render(showTimeWarning){
         const fstart = panel.querySelector('.fstart');
         const fend = panel.querySelector('.fend');
         const fnote = panel.querySelector('.fnote');
+        wireNoteChips(panel, fitem, fnote);
         panel.querySelector('.save').addEventListener('click', ()=> saveEdit(idx, fitem.value, fstart.value, fend.value, fnote.value));
         panel.querySelector('.cancel').addEventListener('click', ()=> { editingIndex=null; render(); });
         panel.querySelector('.delete').addEventListener('click', ()=> deleteEntry(idx));
@@ -869,6 +920,7 @@ async function render(showTimeWarning){
           '<div class="edit-field"><label>項目</label><select class="fitem">'+curItemOptions+'</select></div>'+
           '<div class="edit-field"><label>開始</label><input type="time" class="fstart" value="'+fmtTime(current.start)+'"></div>'+
           '<div class="edit-field"><label>詳細メモ</label><input type="text" class="fnote" placeholder="詳細メモ" value="'+esc(current.note||'')+'"></div>'+
+          '<div class="note-chips"></div>'+
           (showTimeWarning ? '<div class="edit-warn">開始は現在時刻より前の時刻にしてください</div>' : '')+
           '<div class="edit-actions">'+
             '<button type="button" class="save">保存</button>'+
@@ -877,6 +929,7 @@ async function render(showTimeWarning){
         const cfitem = panel.querySelector('.fitem');
         const cfstart = panel.querySelector('.fstart');
         const cfnote = panel.querySelector('.fnote');
+        wireNoteChips(panel, cfitem, cfnote);
         panel.querySelector('.save').addEventListener('click', ()=> saveCurrentEdit(cfitem.value, cfstart.value, cfnote.value));
         panel.querySelector('.cancel').addEventListener('click', ()=> { editingCurrent=false; render(); });
         div.appendChild(panel);
