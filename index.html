@@ -433,6 +433,7 @@ function persistCurrent(c){
 function persistItems(){
   lsSet('items', items);
   mirrorToWindowStorage('items', items);
+  lsSet('itemsUpdatedAt', Date.now());
   scheduleGistPush();
 }
 function persistPersonName(name){
@@ -442,6 +443,8 @@ function persistPersonName(name){
 function persistFavItems(){
   lsSet('favItems', favItems);
   mirrorToWindowStorage('favItems', favItems);
+  lsSet('favUpdatedAt', Date.now());
+  scheduleGistPush();
 }
 function fetchFavItems(){
   let arr = lsGet('favItems');
@@ -1140,6 +1143,9 @@ function buildSnapshot(){
     exportedAt: new Date().toISOString(),
     person: fetchPersonName(),
     items: items,
+    itemsUpdatedAt: lsGet('itemsUpdatedAt') || 0,
+    favItems: favItems,
+    favUpdatedAt: lsGet('favUpdatedAt') || 0,
     current: current || null,
     currentUpdatedAt: lsGet('currentUpdatedAt') || 0,
     entriesUpdatedAt: lsGet('entriesUpdatedAt') || {},
@@ -1165,13 +1171,35 @@ function mergeSnapshot(data){
     if(ni) ni.value = data.person;
   }
   if(Array.isArray(data.items) && data.items.length>0){
-    const merged = items.slice();
-    data.items.forEach(n=>{ if(!merged.includes(n)) merged.push(n); });
-    if(merged.length !== items.length){
-      items = merged;
+    const remoteItemsAt = data.itemsUpdatedAt || Date.parse(data.exportedAt || '') || 0;
+    const localItemsAt = lsGet('itemsUpdatedAt') || 0;
+    if(remoteItemsAt > localItemsAt){
+      // the other device changed the item list more recently: adopt it as-is, order included
+      items = data.items.slice();
       persistItemsLocalOnly();
+      lsSet('itemsUpdatedAt', remoteItemsAt);
+      favItems = favItems.filter(n => items.includes(n));
+      lsSet('favItems', favItems);
+      mirrorToWindowStorage('favItems', favItems);
+    }else{
+      const merged = items.slice();
+      data.items.forEach(n=>{ if(!merged.includes(n)) merged.push(n); });
+      if(merged.length !== items.length){
+        items = merged;
+        persistItemsLocalOnly();
+      }
     }
     itemCount = items.length;
+  }
+  if(Array.isArray(data.favItems)){
+    const remoteFavAt = data.favUpdatedAt || Date.parse(data.exportedAt || '') || 0;
+    const localFavAt = lsGet('favUpdatedAt') || 0;
+    if(remoteFavAt > localFavAt){
+      favItems = data.favItems.filter(n => items.includes(n));
+      lsSet('favItems', favItems);
+      mirrorToWindowStorage('favItems', favItems);
+      lsSet('favUpdatedAt', remoteFavAt);
+    }
   }
   if(data.entries && typeof data.entries === 'object'){
     const localMeta = lsGet('entriesUpdatedAt') || {};
