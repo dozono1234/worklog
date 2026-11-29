@@ -414,6 +414,9 @@ function persistEntries(d, arr){
   const key = 'entries:'+dateKey(d);
   lsSet(key, arr);
   mirrorToWindowStorage(key, arr);
+  const meta = lsGet('entriesUpdatedAt') || {};
+  meta[dateKey(d)] = Date.now();
+  lsSet('entriesUpdatedAt', meta);
   scheduleGistPush();
 }
 function persistCurrent(c){
@@ -424,6 +427,8 @@ function persistCurrent(c){
     lsSet('current', c);
     mirrorToWindowStorage('current', c);
   }
+  lsSet('currentUpdatedAt', Date.now());
+  scheduleGistPush();
 }
 function persistItems(){
   lsSet('items', items);
@@ -1135,27 +1140,75 @@ function buildSnapshot(){
     exportedAt: new Date().toISOString(),
     person: fetchPersonName(),
     items: items,
+    current: current || null,
+    currentUpdatedAt: lsGet('currentUpdatedAt') || 0,
+    entriesUpdatedAt: lsGet('entriesUpdatedAt') || {},
     entries: entries
   };
 }
 
-// overwrite local data with a snapshot (remote wins)
-function applySnapshot(data){
+function dayScore(arr){
+  let m = 0;
+  (arr || []).forEach(e=>{ m = Math.max(m, e.end || 0, e.start || 0); });
+  return m;
+}
+
+// merge a snapshot from Gist into local data (multi-device use):
+// per day, the side changed more recently wins; the ongoing record follows the same rule
+function mergeSnapshot(data){
   let itemCount = 0, dayCount = 0;
-  if(data && Array.isArray(data.items) && data.items.length>0){
-    items = data.items;
-    persistItemsLocalOnly();
+  if(!data || typeof data !== 'object') return {itemCount, dayCount};
+  // adopt the person name on a new device that has none yet, so the file name matches
+  if(!fetchPersonName() && data.person){
+    persistPersonName(data.person);
+    const ni = document.getElementById('nameInput');
+    if(ni) ni.value = data.person;
+  }
+  if(Array.isArray(data.items) && data.items.length>0){
+    const merged = items.slice();
+    data.items.forEach(n=>{ if(!merged.includes(n)) merged.push(n); });
+    if(merged.length !== items.length){
+      items = merged;
+      persistItemsLocalOnly();
+    }
     itemCount = items.length;
   }
-  if(data && data.entries && typeof data.entries==='object'){
+  if(data.entries && typeof data.entries === 'object'){
+    const localMeta = lsGet('entriesUpdatedAt') || {};
+    const remoteMeta = (data.entriesUpdatedAt && typeof data.entriesUpdatedAt === 'object') ? data.entriesUpdatedAt : {};
     Object.keys(data.entries).forEach(dk=>{
-      const arr = data.entries[dk];
-      if(Array.isArray(arr)){
-        lsSet('entries:'+dk, arr);
-        entriesCache[dk] = arr;
+      const remoteArr = data.entries[dk];
+      if(!Array.isArray(remoteArr)) return;
+      const localArr = lsGet('entries:'+dk);
+      let takeRemote;
+      if(!Array.isArray(localArr)){
+        takeRemote = true;
+      }else{
+        const lt = localMeta[dk] || 0, rt = remoteMeta[dk] || 0;
+        if(rt !== lt) takeRemote = rt > lt;
+        else takeRemote = dayScore(remoteArr) > dayScore(localArr) || (dayScore(remoteArr) === dayScore(localArr) && remoteArr.length > localArr.length);
+      }
+      if(takeRemote){
+        lsSet('entries:'+dk, remoteArr);
+        entriesCache[dk] = remoteArr;
+        if(remoteMeta[dk]) localMeta[dk] = remoteMeta[dk];
         dayCount++;
       }
     });
+    lsSet('entriesUpdatedAt', localMeta);
+  }
+  const remoteCurAt = data.currentUpdatedAt || 0;
+  const localCurAt = lsGet('currentUpdatedAt') || 0;
+  if(remoteCurAt > localCurAt){
+    current = data.current || null;
+    if(current === null){
+      lsRemove('current');
+      mirrorToWindowStorage('current', null);
+    }else{
+      lsSet('current', current);
+      mirrorToWindowStorage('current', current);
+    }
+    lsSet('currentUpdatedAt', remoteCurAt);
   }
   return {itemCount, dayCount};
 }
@@ -1174,6 +1227,20 @@ async function pushToGist(manual){
   ghPushing = true;
   const cfg = ghConfig();
   const fname = gistFileName();
+  // merge the remote snapshot first, so a stale device does not overwrite newer data from another device
+  try{
+    const gres = await fetch('https://api.github.com/gists/' + encodeURIComponent(cfg.gistId), {
+      method: 'GET',
+      headers: ghHeaders(cfg.token, false)
+    });
+    if(gres.ok){
+      const gist = await gres.json();
+      const rfile = gist && gist.files ? gist.files[fname] : null;
+      if(rfile && !rfile.truncated && rfile.content){
+        try{ mergeSnapshot(JSON.parse(rfile.content)); }catch(e){}
+      }
+    }
+  }catch(e){}
   try{
     const files = {};
     files[fname] = { content: JSON.stringify(buildSnapshot(), null, 2) };
@@ -1223,7 +1290,24 @@ async function pullFromGist(manual){
       return false;
     }
     const gist = await res.json();
-    const file = gist && gist.files ? gist.files[fname] : null;
+    let file = gist && gist.files ? gist.files[fname] : null;
+    let adoptedData = null;
+    if(!file && !fetchPersonName() && gist && gist.files){
+      // new device with no name set yet: if this Gist holds exactly one worklog snapshot, adopt it
+      const candidates = [];
+      Object.keys(gist.files).forEach(fn=>{
+        const f = gist.files[fn];
+        if(!f || f.truncated || !f.content) return;
+        try{
+          const d = JSON.parse(f.content);
+          if(d && typeof d === 'object' && d.entries && Array.isArray(d.items)) candidates.push({file: f, data: d});
+        }catch(e){}
+      });
+      if(candidates.length === 1){
+        file = candidates[0].file;
+        adoptedData = candidates[0].data;
+      }
+    }
     if(!file){
       if(manual) showGhStatus('Gist内に「' + fname + '」はまだありません。記録すると自動で作成されます。', true);
       return true;
@@ -1233,12 +1317,16 @@ async function pullFromGist(manual){
       return false;
     }
     let data;
-    try{ data = JSON.parse(file.content); }
-    catch(e){
-      if(manual) showGhStatus('Gist内のファイルをJSONとして解析できませんでした。', false);
-      return false;
+    if(adoptedData){
+      data = adoptedData;
+    }else{
+      try{ data = JSON.parse(file.content); }
+      catch(e){
+        if(manual) showGhStatus('Gist内のファイルをJSONとして解析できませんでした。', false);
+        return false;
+      }
     }
-    const r = applySnapshot(data);
+    const r = mergeSnapshot(data);
     render();
     if(manual) showGhStatus('Gistから取り込みました:項目' + r.itemCount + '件、' + r.dayCount + '日分', true);
     return true;
@@ -1450,19 +1538,20 @@ document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = 
   await render();
   setInterval(tickTimer, 15000);
 
-  // Gist sync on load: if there are unsent local changes, send them first
-  // (local wins); otherwise pull the latest from Gist.
+  // Gist sync on load: pull and merge the latest from Gist first (per-day,
+  // newer wins), then send any unsent local changes back up.
   if(ghConfigured()){
-    if(lsGet('ghDirty') === true){
+    const wasDirty = lsGet('ghDirty') === true;
+    const ok = await pullFromGist(false);
+    if(ok){
+      // reload caches for the viewed day from (possibly updated) storage
+      delete entriesCache[dateKey(viewDate)];
+      try{ items = await fetchItems(); favItems = fetchFavItems(); }catch(e){}
+      try{ current = await fetchCurrent(); }catch(e){}
+      render();
+      if(wasDirty) await pushToGist(false);
+    }else if(wasDirty){
       await pushToGist(false);
-    }else{
-      const ok = await pullFromGist(false);
-      if(ok){
-        // reload caches for the viewed day from (possibly updated) storage
-        delete entriesCache[dateKey(viewDate)];
-        try{ items = await fetchItems(); favItems = fetchFavItems(); }catch(e){}
-        render();
-      }
     }
   }
 })();
