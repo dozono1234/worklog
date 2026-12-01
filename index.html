@@ -207,6 +207,37 @@
   .pday-total{font-family:var(--mono);color:var(--accent);white-space:nowrap;}
   .pday-items{font-size:11.5px;color:var(--muted);margin-top:3px;}
 
+  .entry-actions{display:flex;gap:6px;margin-top:8px;padding-left:52px;}
+  .entry-actions button{
+    border:1px solid var(--line);background:var(--paper);color:var(--ink);
+    border-radius:999px;padding:5px 12px;font-size:12px;cursor:pointer;font-family:inherit;
+  }
+  .entry-actions button:active{background:var(--accent-soft);}
+  .entry-actions .resume{color:var(--accent);border-color:var(--accent);font-weight:600;}
+  .sum-row.sub{padding-left:18px;color:var(--muted);font-size:12.5px;}
+  .sum-row.sub .dur{color:var(--muted);font-weight:500;}
+
+  .gridbox{
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:12px;margin-bottom:12px;
+  }
+  .grid-help{font-size:11.5px;color:var(--muted);line-height:1.5;margin-bottom:10px;}
+  .gslot{
+    display:flex;align-items:center;gap:8px;min-height:27px;
+    border-bottom:1px dotted var(--line);cursor:pointer;padding:2px 4px;
+  }
+  .gslot.hour{border-top:1px solid var(--line);}
+  .gslot .gtime{font-family:var(--mono);font-size:11px;color:var(--muted);width:36px;flex-shrink:0;}
+  .gslot .gcontent{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .gslot.filled{background:var(--accent-soft);border-left:3px solid var(--accent);}
+  .gslot.selected{background:#dcead2;}
+  .grid-form-inner{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);}
+  .grid-range{font-size:13px;font-weight:700;margin-bottom:8px;}
+  .gridbox select, .gridbox input[type="text"]{
+    width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 8px;font-size:13px;
+    font-family:inherit;background:var(--paper);color:var(--ink);
+  }
+
 </style>
 </head>
 <body>
@@ -257,6 +288,16 @@
   <div class="summary" id="summaryBlock" style="display:none;">
     <h2>項目別 合計</h2>
     <div id="summaryList"></div>
+  </div>
+
+  <div class="exportToggleRow">
+    <button type="button" id="gridToggleBtn">時間帯で入力(紙のように) ▾</button>
+  </div>
+
+  <div class="gridbox" id="gridBox" style="display:none;">
+    <div class="grid-help">開始のマスと終了のマスをタップすると、その範囲に記録を追加できます。記録のあるマスをタップすると、その記録の編集が開きます。</div>
+    <div id="timeGrid"></div>
+    <div id="gridForm"></div>
   </div>
 
   <div class="exportToggleRow">
@@ -341,6 +382,9 @@ let periodMode = 'week'; // 'week' | 'month'
 let periodAnchor = new Date();
 let favItems = []; // item names shown in the main grid by default
 let showAllItems = false; // whether the non-favorite items are expanded
+let showGridPanel = false; // paper-like time-grid input panel
+let gridSelStart = null; // minutes since midnight, first tapped slot
+let gridSelEnd = null; // minutes since midnight, second tapped slot
 
 function pad(n){return n.toString().padStart(2,'0');}
 function dateKey(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
@@ -524,6 +568,43 @@ async function deleteEntry(index){
   entriesCache[key] = entries;
   persistEntries(viewDate, entries);
   editingIndex = null;
+  render();
+}
+
+// resume an interrupted task: end whatever is running and start this entry's item + note again, from now
+async function resumeFrom(index){
+  const entries = await fetchEntries(viewDate);
+  const e = entries[index];
+  if(!e) return;
+  if(PUNCH_ITEMS.includes(e.item)) return;
+  const now = nowForViewDate();
+  if(current){
+    const d = new Date(current.start);
+    const key = dateKey(d);
+    if(entriesCache[key]===undefined) entriesCache[key] = [];
+    entriesCache[key].push({item: current.item, start: current.start, end: now, note: current.note || ''});
+    persistEntries(d, entriesCache[key]);
+  }
+  current = {item: e.item, start: now, note: e.note || ''};
+  persistCurrent(current);
+  editingIndex = null;
+  editingCurrent = false;
+  render();
+}
+
+// duplicate an entry wholesale, then open the copy in the edit panel so its times can be adjusted
+async function copyEntry(index){
+  const key = dateKey(viewDate);
+  const entries = await fetchEntries(viewDate);
+  const e = entries[index];
+  if(!e) return;
+  const copy = {item: e.item, start: e.start, end: e.end, note: e.note || ''};
+  entries.push(copy);
+  entries.sort((a,b)=> a.start - b.start);
+  entriesCache[key] = entries;
+  persistEntries(viewDate, entries);
+  editingIndex = entries.indexOf(copy);
+  editingCurrent = false;
   render();
 }
 
@@ -869,10 +950,18 @@ async function render(showTimeWarning){
           '<span class="stime">'+fmtTime(e.start)+'</span>'+
           '<span class="name">'+esc(e.item)+'</span>'+
           '<span class="dur">'+(e.end===e.start ? '打刻' : fmtDur(e.end-e.start))+'</span>'+
-        '</div>' + noteHtml;
+        '</div>' + noteHtml +
+        '<div class="entry-actions">'+
+          (PUNCH_ITEMS.includes(e.item) ? '' : '<button type="button" class="resume">▶ 再開</button>')+
+          '<button type="button" class="copy">複写</button>'+
+        '</div>';
       div.querySelector('.entry-main').addEventListener('click', ()=> openEdit(idx));
       const noteEl = div.querySelector('.note');
       if(noteEl) noteEl.addEventListener('click', ()=> openEdit(idx));
+      const resumeBtn = div.querySelector('.resume');
+      if(resumeBtn) resumeBtn.addEventListener('click', ()=> resumeFrom(idx));
+      const copyBtn = div.querySelector('.copy');
+      if(copyBtn) copyBtn.addEventListener('click', ()=> copyEntry(idx));
 
       if(editingIndex===idx){
         const panel = document.createElement('div');
@@ -949,20 +1038,165 @@ async function render(showTimeWarning){
   const sumBlock = document.getElementById('summaryBlock');
   const sumList = document.getElementById('summaryList');
   const totals = {};
-  entries.forEach(e=>{ totals[e.item] = (totals[e.item]||0) + (e.end-e.start); });
+  const noteTotals = {};
+  entries.forEach(e=>{
+    const dur = e.end - e.start;
+    totals[e.item] = (totals[e.item]||0) + dur;
+    if(dur > 0){
+      const nk = e.item + '\u0000' + (e.note || '');
+      noteTotals[nk] = (noteTotals[nk]||0) + dur;
+    }
+  });
   if(hasOngoingToday){
-    totals[current.item] = (totals[current.item]||0) + (Date.now()-current.start);
+    const dur = Date.now() - current.start;
+    totals[current.item] = (totals[current.item]||0) + dur;
+    if(dur > 0){
+      const nk = current.item + '\u0000' + (current.note || '');
+      noteTotals[nk] = (noteTotals[nk]||0) + dur;
+    }
   }
   const keys = Object.keys(totals);
   if(keys.length>0){
     sumBlock.style.display='block';
-    sumList.innerHTML = keys
-      .sort((a,b)=>totals[b]-totals[a])
-      .map(k=>'<div class="sum-row"><span>'+esc(k)+'</span><span class="dur">'+fmtDur(totals[k])+'</span></div>')
-      .join('');
+    sumList.innerHTML = summaryHtml(totals, noteTotals);
   }else{
     sumBlock.style.display='none';
   }
+
+  renderTimeGrid(entries);
+}
+
+// item totals with a per-note (content) breakdown underneath each item
+function summaryHtml(totals, noteTotals){
+  const keys = Object.keys(totals).sort((a,b)=>totals[b]-totals[a]);
+  return keys.map(k=>{
+    let html = '<div class="sum-row"><span>'+esc(k)+'</span><span class="dur">'+fmtDur(totals[k])+'</span></div>';
+    const subs = Object.keys(noteTotals)
+      .filter(nk => nk.split('\u0000')[0] === k)
+      .sort((a,b)=>noteTotals[b]-noteTotals[a]);
+    subs.forEach(nk=>{
+      const note = nk.split('\u0000')[1];
+      html += '<div class="sum-row sub"><span>'+esc(note || '（メモなし）')+'</span><span class="dur">'+fmtDur(noteTotals[nk])+'</span></div>';
+    });
+    return html;
+  }).join('');
+}
+
+// ================= Paper-like time-grid input =================
+const GRID_START_MIN = 5*60; // 05:00
+const GRID_END_MIN = 24*60; // 24:00
+const GRID_STEP_MIN = 30;
+
+function fmtMinOfDay(m){ return pad(Math.floor(m/60)) + ':' + pad(m%60); }
+
+function gridEntryAt(entries, slotStart, slotEnd){
+  for(let i=0;i<entries.length;i++){
+    const e = entries[i];
+    if(e.end > e.start && e.start < slotEnd && e.end > slotStart) return i;
+  }
+  return -1;
+}
+
+function renderTimeGrid(entries){
+  const box = document.getElementById('gridBox');
+  const btn = document.getElementById('gridToggleBtn');
+  if(!box || !btn) return;
+  btn.textContent = showGridPanel ? '時間帯で入力(紙のように) ▴' : '時間帯で入力(紙のように) ▾';
+  box.style.display = showGridPanel ? 'block' : 'none';
+  if(!showGridPanel) return;
+  const grid = document.getElementById('timeGrid');
+  const dayStart = new Date(viewDate.getFullYear(), viewDate.getMonth(), viewDate.getDate()).getTime();
+  const selLo = gridSelStart===null ? null : Math.min(gridSelStart, gridSelEnd===null ? gridSelStart : gridSelEnd);
+  const selHi = gridSelStart===null ? null : Math.max(gridSelStart, gridSelEnd===null ? gridSelStart : gridSelEnd);
+  let html = '';
+  for(let t=GRID_START_MIN; t<GRID_END_MIN; t+=GRID_STEP_MIN){
+    const slotStart = dayStart + t*60000;
+    const slotEnd = slotStart + GRID_STEP_MIN*60000;
+    const hit = gridEntryAt(entries, slotStart, slotEnd);
+    const isHour = (t % 60 === 0);
+    let cls = 'gslot' + (isHour ? ' hour' : '');
+    let content = '';
+    if(hit >= 0){
+      cls += ' filled';
+      const e = entries[hit];
+      const isFirstSlot = e.start >= slotStart && e.start < slotEnd;
+      if(isFirstSlot) content = esc(e.item) + (e.note ? ' ' + esc(e.note) : '');
+    }
+    if(selLo !== null && t >= selLo && t <= selHi) cls += ' selected';
+    html += '<div class="'+cls+'" data-min="'+t+'"><span class="gtime">'+(isHour ? fmtMinOfDay(t) : '')+'</span><span class="gcontent">'+content+'</span></div>';
+  }
+  grid.innerHTML = html;
+  grid.querySelectorAll('.gslot').forEach(el=>{
+    el.addEventListener('click', ()=> onGridSlotTap(parseInt(el.getAttribute('data-min'), 10), entries));
+  });
+  renderGridForm();
+}
+
+function onGridSlotTap(t, entries){
+  const dayStart = new Date(viewDate.getFullYear(), viewDate.getMonth(), viewDate.getDate()).getTime();
+  const slotStart = dayStart + t*60000;
+  const slotEnd = slotStart + GRID_STEP_MIN*60000;
+  const hit = gridEntryAt(entries, slotStart, slotEnd);
+  if(hit >= 0){
+    // tapping a filled slot opens that entry's edit panel in the log list
+    gridSelStart = null;
+    gridSelEnd = null;
+    editingIndex = hit;
+    editingCurrent = false;
+    showGridPanel = false;
+    render();
+    return;
+  }
+  if(gridSelStart === null || gridSelEnd !== null){
+    gridSelStart = t;
+    gridSelEnd = null;
+  }else{
+    gridSelEnd = t;
+  }
+  render();
+}
+
+function renderGridForm(){
+  const form = document.getElementById('gridForm');
+  if(!form) return;
+  if(gridSelStart === null || gridSelEnd === null){ form.innerHTML = ''; return; }
+  const lo = Math.min(gridSelStart, gridSelEnd);
+  const hi = Math.max(gridSelStart, gridSelEnd);
+  const startMin = lo;
+  const endMin = hi + GRID_STEP_MIN;
+  const itemOptions = items.map(n => '<option value="'+esc(n)+'">'+esc(n)+'</option>').join('');
+  form.innerHTML =
+    '<div class="grid-form-inner">'+
+      '<div class="grid-range">'+fmtMinOfDay(startMin)+' 〜 '+fmtMinOfDay(endMin)+'（'+fmtDur((endMin-startMin)*60000)+'）</div>'+
+      '<div class="edit-field"><label>項目</label><select class="gitem">'+itemOptions+'</select></div>'+
+      '<div class="edit-field"><label>詳細メモ</label><input type="text" class="gnote" placeholder="例: 進捗（A病院）"></div>'+
+      '<div class="note-chips"></div>'+
+      '<div class="edit-actions">'+
+        '<button type="button" class="save">この範囲で追加</button>'+
+        '<button type="button" class="cancel">やめる</button>'+
+      '</div>'+
+    '</div>';
+  const gitem = form.querySelector('.gitem');
+  const gnote = form.querySelector('.gnote');
+  wireNoteChips(form, gitem, gnote);
+  form.querySelector('.save').addEventListener('click', ()=> saveGridEntry(gitem.value, gnote.value, startMin, endMin));
+  form.querySelector('.cancel').addEventListener('click', ()=>{ gridSelStart = null; gridSelEnd = null; render(); });
+}
+
+async function saveGridEntry(item, note, startMin, endMin){
+  if(!items.includes(item)) return;
+  const key = dateKey(viewDate);
+  const entries = await fetchEntries(viewDate);
+  const start = timeStrToTs(viewDate, fmtMinOfDay(startMin));
+  let end = timeStrToTs(viewDate, fmtMinOfDay(endMin));
+  if(PUNCH_ITEMS.includes(item)) end = start; // punch items are instant markers
+  entries.push({item: item, start: start, end: end, note: note.trim()});
+  entries.sort((a,b)=> a.start - b.start);
+  entriesCache[key] = entries;
+  persistEntries(viewDate, entries);
+  gridSelStart = null;
+  gridSelEnd = null;
+  render();
 }
 
 // ================= Week / month summary view =================
@@ -1027,6 +1261,7 @@ async function renderPeriodSummary(){
   }
 
   const totals = {};
+  const noteTotals = {};
   const dayRows = [];
   const todayKey = dateKey(new Date());
 
@@ -1039,6 +1274,10 @@ async function renderPeriodSummary(){
       dayTotal += dur;
       dayItems[en.item] = (dayItems[en.item]||0) + dur;
       totals[en.item] = (totals[en.item]||0) + dur;
+      if(dur > 0){
+        const nk = en.item + '\u0000' + (en.note || '');
+        noteTotals[nk] = (noteTotals[nk]||0) + dur;
+      }
     });
     let ongoing = false;
     if(current && dateKey(day)===todayKey && dateKey(new Date(current.start))===todayKey){
@@ -1046,6 +1285,10 @@ async function renderPeriodSummary(){
       dayTotal += dur;
       dayItems[current.item] = (dayItems[current.item]||0) + dur;
       totals[current.item] = (totals[current.item]||0) + dur;
+      if(dur > 0){
+        const nk = current.item + '\u0000' + (current.note || '');
+        noteTotals[nk] = (noteTotals[nk]||0) + dur;
+      }
       ongoing = true;
     }
     if(entries.length>0 || ongoing){
@@ -1058,9 +1301,7 @@ async function renderPeriodSummary(){
   if(keys.length===0){
     sumList.innerHTML = '<div class="empty">この期間の記録はありません</div>';
   }else{
-    sumList.innerHTML = keys
-      .map(k=>'<div class="sum-row"><span>'+esc(k)+'</span><span class="dur">'+fmtDur(totals[k])+'</span></div>')
-      .join('');
+    sumList.innerHTML = summaryHtml(totals, noteTotals);
   }
 
   const dayList = document.getElementById('periodDayList');
@@ -1501,6 +1742,11 @@ async function importBackup(file){
   }
 }
 
+document.getElementById('gridToggleBtn').addEventListener('click', ()=>{
+  showGridPanel = !showGridPanel;
+  if(!showGridPanel){ gridSelStart = null; gridSelEnd = null; }
+  render();
+});
 document.getElementById('periodToggleBtn').addEventListener('click', ()=>{
   showPeriodPanel = !showPeriodPanel;
   const btn = document.getElementById('periodToggleBtn');
@@ -1546,11 +1792,11 @@ document.getElementById('importBackupFile').addEventListener('change', (ev)=>{
 
 document.getElementById('endBtn').addEventListener('click', ()=> switchTo(null));
 document.getElementById('undoBtn').addEventListener('click', ()=> undoLast());
-document.getElementById('prevDay').addEventListener('click', ()=>{ viewDate = new Date(viewDate.getTime()-86400000); editingIndex=null; render(); });
-document.getElementById('nextDay').addEventListener('click', ()=>{ viewDate = new Date(viewDate.getTime()+86400000); editingIndex=null; render(); });
+document.getElementById('prevDay').addEventListener('click', ()=>{ viewDate = new Date(viewDate.getTime()-86400000); editingIndex=null; gridSelStart=null; gridSelEnd=null; render(); });
+document.getElementById('nextDay').addEventListener('click', ()=>{ viewDate = new Date(viewDate.getTime()+86400000); editingIndex=null; gridSelStart=null; gridSelEnd=null; render(); });
 document.getElementById('editItemsBtn').addEventListener('click', ()=>{ showItemEditor = !showItemEditor; render(); });
 document.getElementById('moreItemsBtn').addEventListener('click', ()=>{ showAllItems = !showAllItems; render(); });
-document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = new Date(); editingIndex=null; render(); });
+document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = new Date(); editingIndex=null; gridSelStart=null; gridSelEnd=null; render(); });
 
 (async function init(){
   try{ document.getElementById('nameInput').value = fetchPersonName(); }catch(e){}
