@@ -57,10 +57,12 @@
     <div class="card">
       <h2>通算記録</h2>
       <div class="total" id="totalStat">まだ記録がありません</div>
+      <div class="total" id="remainStat"></div>
     </div>
     <div class="card">
       <h2>ドリルを選ぶ</h2>
       <button class="btn" id="btnAll">全分野ドリル（ランダム10問）</button>
+      <button class="btn secondary" id="btnNew">未挑戦ドリル（最大10問）</button>
       <div id="catButtons"></div>
       <button class="btn secondary" id="btnReview">復習ドリル（間違えた問題・最大10問）</button>
     </div>
@@ -326,7 +328,8 @@ const QUESTIONS = [
 /* ===== 記録の保存（localStorage キャッシュ + Gist 同期） ===== */
 const LS_KEY = "oracleQuiz.v1";
 const GIST_FILE = "oracle-quiz.json";
-let store = loadLocal() || { updatedAt: 0, stats: {}, wrong: [] };
+let store = loadLocal() || { updatedAt: 0, stats: {}, wrong: [], seen: [] };
+normalizeStore();
 let settings = loadSettings();
 let saveTimer = null;
 
@@ -336,6 +339,12 @@ function loadLocal() {
 function loadSettings() {
   try { const s = localStorage.getItem(LS_KEY + ".settings"); return s ? JSON.parse(s) : { token: "", gistId: "" }; }
   catch (e) { return { token: "", gistId: "" }; }
+}
+function normalizeStore() {
+  if (!store.stats) store.stats = {};
+  if (!Array.isArray(store.wrong)) store.wrong = [];
+  if (!Array.isArray(store.seen)) store.seen = [];
+  store.wrong.forEach(i => { if (store.seen.indexOf(i) < 0) store.seen.push(i); });
 }
 function persistLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(store)); } catch (e) {} }
 function persistSettings() { try { localStorage.setItem(LS_KEY + ".settings", JSON.stringify(settings)); } catch (e) {} }
@@ -370,6 +379,7 @@ async function pullGist() {
       const remote = JSON.parse(f.content);
       if (remote && typeof remote.updatedAt === "number" && remote.updatedAt > store.updatedAt) {
         store = remote;
+        normalizeStore();
         persistLocal();
       }
     }
@@ -387,6 +397,8 @@ async function pushGist() {
   } catch (e) { setSyncState("保存できませんでした"); }
 }
 function recordAnswer(qIdx, correct) {
+  if (!Array.isArray(store.seen)) store.seen = [];
+  if (store.seen.indexOf(qIdx) < 0) store.seen.push(qIdx);
   const q = QUESTIONS[qIdx];
   const s = store.stats[q.c] || (store.stats[q.c] = { tried: 0, correct: 0 });
   s.tried++; if (correct) s.correct++;
@@ -439,6 +451,12 @@ function renderHome() {
     b.addEventListener("click", () => startDrill(k));
     cb.appendChild(b);
   });
+  const seenCount = Array.isArray(store.seen) ? store.seen.length : 0;
+  const remain = QUESTIONS.length - seenCount;
+  document.getElementById("remainStat").textContent = "未挑戦の問題: " + remain + "問（全" + QUESTIONS.length + "問中）";
+  const btnNew = document.getElementById("btnNew");
+  btnNew.disabled = remain === 0;
+  btnNew.textContent = remain === 0 ? "未挑戦の問題はありません" : "未挑戦ドリル（残り" + remain + "問・最大10問）";
   document.getElementById("btnReview").disabled = store.wrong.length === 0;
   show("viewHome");
 }
@@ -449,6 +467,7 @@ function startDrill(mode) {
   let pool;
   if (mode === "all") pool = QUESTIONS.map((_, i) => i);
   else if (mode === "review") pool = store.wrong.slice();
+  else if (mode === "new") { const seen = Array.isArray(store.seen) ? store.seen : []; pool = QUESTIONS.map((_, i) => i).filter(i => seen.indexOf(i) < 0); }
   else pool = QUESTIONS.map((q, i) => q.c === mode ? i : -1).filter(i => i >= 0);
   if (pool.length === 0) return;
   const picked = shuffle(pool).slice(0, 10);
@@ -518,15 +537,17 @@ document.getElementById("btnNext").addEventListener("click", () => {
   document.getElementById("rScore").textContent = session.score + " / " + session.items.length;
   document.getElementById("rMode").textContent =
     session.mode === "all" ? "全分野ドリル" :
-    session.mode === "review" ? "復習ドリル" : CATS[session.mode] + "ドリル";
+    session.mode === "review" ? "復習ドリル" :
+    session.mode === "new" ? "未挑戦ドリル" : CATS[session.mode] + "ドリル";
   show("viewResult");
 });
 document.getElementById("btnAll").addEventListener("click", () => startDrill("all"));
+document.getElementById("btnNew").addEventListener("click", () => startDrill("new"));
 document.getElementById("btnReview").addEventListener("click", () => startDrill("review"));
 document.getElementById("btnHome").addEventListener("click", renderHome);
 document.getElementById("btnReset").addEventListener("click", () => {
   if (!confirm("回答記録をすべて消します。よろしいですか？")) return;
-  store = { updatedAt: Date.now(), stats: {}, wrong: [] };
+  store = { updatedAt: Date.now(), stats: {}, wrong: [], seen: [] };
   scheduleSave();
   renderHome();
 });
