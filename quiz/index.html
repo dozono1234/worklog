@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e79">
+<title>26ai クイズドリル | ORACLE MASTER Gold DBA 26ai</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background: #f2f5f8; color: #222; line-height: 1.6; padding-bottom: 40px; }
+  header { background: #1f4e79; color: #fff; padding: 14px 16px; position: sticky; top: 0; z-index: 10; }
+  header h1 { font-size: 17px; }
+  header .sub { font-size: 12px; opacity: .85; }
+  main { max-width: 640px; margin: 0 auto; padding: 14px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size: 15px; margin-bottom: 10px; color: #1f4e79; }
+  button { font: inherit; border: none; border-radius: 10px; cursor: pointer; }
+  .btn { display: block; width: 100%; padding: 13px; margin: 8px 0; background: #1f4e79; color: #fff; font-size: 15px; font-weight: 600; }
+  .btn.secondary { background: #e8eef4; color: #1f4e79; }
+  .btn.warn { background: #b3261e; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .cat-row { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid #eef1f4; font-size: 14px; }
+  .cat-row:last-child { border-bottom: none; }
+  .cat-row .stat { color: #555; font-size: 13px; white-space: nowrap; }
+  .total { font-size: 14px; }
+  .total b { font-size: 20px; color: #1f4e79; }
+  .qmeta { display: flex; justify-content: space-between; font-size: 12px; color: #666; margin-bottom: 8px; }
+  .qtext { font-size: 16px; font-weight: 600; margin-bottom: 14px; white-space: pre-wrap; }
+  .choice { display: block; width: 100%; text-align: left; padding: 12px 14px; margin: 8px 0; background: #f4f7fa; border: 2px solid #dbe3ea; border-radius: 10px; font-size: 15px; }
+  .choice.correct { background: #e3f4e5; border-color: #2e7d32; }
+  .choice.wrong { background: #fdecea; border-color: #b3261e; }
+  .choice.dim { opacity: .55; }
+  .result-msg { font-weight: 700; font-size: 16px; margin: 12px 0 6px; }
+  .result-msg.ok { color: #2e7d32; }
+  .result-msg.ng { color: #b3261e; }
+  .explain { background: #fbfcfe; border-left: 4px solid #1f4e79; padding: 10px 12px; font-size: 14px; margin: 8px 0; white-space: pre-wrap; }
+  .explain a { color: #1f4e79; font-weight: 600; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input[type="text"], input[type="password"] { width: 100%; padding: 11px; border: 1px solid #c4ced7; border-radius: 8px; font-size: 15px; }
+  .note { font-size: 12px; color: #666; margin-top: 6px; }
+  .msg { font-size: 13px; margin-top: 10px; min-height: 1.4em; }
+  .msg.ok { color: #2e7d32; } .msg.ng { color: #b3261e; }
+  .hidden { display: none; }
+  .score-big { text-align: center; font-size: 18px; margin: 10px 0; }
+  .score-big b { font-size: 34px; color: #1f4e79; }
+  .sync { font-size: 11px; opacity: .8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>26ai クイズドリル</h1>
+  <div class="sub">ORACLE MASTER Gold DBA 26ai（1Z0-183-JPN）対策 ・ 全60問 <span class="sync" id="syncState"></span></div>
+</header>
+<main>
+  <!-- ホーム -->
+  <section id="viewHome">
+    <div class="card">
+      <h2>通算記録</h2>
+      <div class="total" id="totalStat">まだ記録がありません</div>
+    </div>
+    <div class="card">
+      <h2>ドリルを選ぶ</h2>
+      <button class="btn" id="btnAll">全分野ドリル（ランダム10問）</button>
+      <div id="catButtons"></div>
+      <button class="btn secondary" id="btnReview">復習ドリル（間違えた問題・最大10問）</button>
+    </div>
+    <div class="card">
+      <h2>分野別の記録</h2>
+      <div id="catStats"></div>
+    </div>
+    <div class="card">
+      <button class="btn secondary" id="btnSettings">設定（Gist同期）</button>
+      <button class="btn warn" id="btnReset">記録をリセット</button>
+    </div>
+  </section>
+
+  <!-- クイズ -->
+  <section id="viewQuiz" class="hidden">
+    <div class="card">
+      <div class="qmeta"><span id="qProgress"></span><span id="qCat"></span></div>
+      <div class="qtext" id="qText"></div>
+      <div id="qChoices"></div>
+      <div id="qFeedback"></div>
+      <button class="btn hidden" id="btnNext">次の問題へ</button>
+    </div>
+  </section>
+
+  <!-- 結果 -->
+  <section id="viewResult" class="hidden">
+    <div class="card">
+      <h2>結果</h2>
+      <div class="score-big"><b id="rScore"></b><br><span id="rMode"></span></div>
+      <button class="btn" id="btnHome">ホームへ戻る</button>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section id="viewSettings" class="hidden">
+    <div class="card">
+      <h2>Gist同期の設定</h2>
+      <p class="note">作業ログツールと同じ方式です。GitHubトークンとGist IDを設定すると、回答記録がGist（ファイル名: oracle-quiz.json）に保存され、複数端末で共有できます。未設定でも、この端末のlocalStorageだけで動作します。</p>
+      <label for="inToken">GitHub トークン（gist スコープ）</label>
+      <input type="password" id="inToken" autocomplete="off" placeholder="ghp_...">
+      <label for="inGistId">Gist ID</label>
+      <input type="text" id="inGistId" autocomplete="off" placeholder="空なら下のボタンで新規作成できます">
+      <button class="btn secondary" id="btnCreateGist">新規Gistを作成</button>
+      <button class="btn" id="btnSaveSettings">保存して同期</button>
+      <button class="btn secondary" id="btnBackHome">戻る</button>
+      <div class="msg" id="setMsg"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+/* ===== 問題バンク（全60問） =====
+   c: 分野キー / q: 問題文 / ch: 選択肢 / a: 正解のインデックス / e: 解説 / l: 勉強先リンク [表示名, URL] */
+const CATS = {
+  new:  "26ai新機能",
+  perf: "パフォーマンス",
+  mt:   "マルチテナント",
+  br:   "バックアップ／リカバリ",
+  dep:  "デプロイ／パッチ／アップグレード"
+};
+const L_EXAM  = ["公式試験ページ 1Z0-183-JPN（Oracle）", "https://www.oracle.com/jp/education/certification/certification-exam-list/1z0-183-exam/"];
+const L_VEC   = ["Oracle AI Vector Search User's Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/"];
+const L_MULTI = ["Multitenant Administrator's Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/multi/"];
+const L_BR    = ["Backup and Recovery User's Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/bradv/"];
+const L_UPG   = ["Database Upgrade Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/upgrd/"];
+const L_INMEM = ["Database In-Memory Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/inmem/"];
+const L_SEC   = ["Database Security Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/dbseg/"];
+const L_TUNE  = ["Database Performance Tuning Guide（26ai）", "https://docs.oracle.com/en/database/oracle/oracle-database/26/tgdba/"];
+
+const QUESTIONS = [
+/* ---------- 26ai新機能（15問） ---------- */
+{c:"new", q:"AI Vector Searchを利用する基本的な流れとして、正しい順序はどれか。",
+ ch:["ベクトル索引の作成 → 埋め込み生成 → VECTOR型への格納 → 類似検索","VECTOR型への格納 → 類似検索 → 埋め込み生成 → ベクトル索引の作成","類似検索 → 埋め込み生成 → ベクトル索引の作成 → VECTOR型への格納","埋め込み生成 → VECTOR型への格納 → ベクトル索引の作成 → 類似検索"],
+ a:3, e:"文書や画像を埋め込みモデルでベクトル化し、VECTOR型の列に業務データと一緒に格納し、ベクトル索引を作ってから、質問側のベクトルとの距離で類似検索を行います。この検索結果を根拠としてLLMに渡すのがRAGです。", l:L_VEC},
+{c:"new", q:"VECTOR型の列について、正しい説明はどれか。",
+ ch:["JOINキーとして使用できる","GROUP BYキーとして使用できる","ORDER BYキーとして使用できる","JOINキー、GROUP BYキー、ORDER BYキーとしては使用できない"],
+ a:3, e:"VECTOR型はキー列としては使えません。比較はVECTOR_DISTANCEなどの距離関数経由で行う点が、試験でも引っかけになりやすい制約です。", l:L_VEC},
+{c:"new", q:"ベクトル索引のHNSWについて、正しい説明はどれか。",
+ ch:["クラスタに分割し、近いクラスタだけを探索する","全文検索とベクトル検索を1つの索引で扱う方式である","メモリ効率を最優先した大規模データ向けの方式である","近傍グラフをたどる方式で高速・高精度だが、メモリ使用量は大きめである"],
+ a:3, e:"HNSWは近傍グラフをたどる方式で、精度と速度を優先する場面で選びます。クラスタに分けて探すのはIVF、全文検索と組み合わせるのはHybrid Vector Indexです。", l:L_VEC},
+{c:"new", q:"ベクトル索引のIVF（Inverted File Flat）が向いている場面はどれか。",
+ ch:["精度を最優先し、メモリ使用量は問わない場面","小規模なデータでグラフ探索をしたい場面","規模とメモリ効率を優先する大規模データの場面","キーワードの完全一致だけを検索する場面"],
+ a:2, e:"IVFはデータをクラスタに分け、近いクラスタだけを探索するためメモリ効率がよく、大規模データ向きです。高速・高精度だがメモリを多く使うのはHNSWです。", l:L_VEC},
+{c:"new", q:"Hybrid Vector Indexの特徴はどれか。",
+ ch:["全文検索とベクトル検索を1つの索引で扱い、キーワードの完全一致と意味の近さを組み合わせられる","ベクトルデータを圧縮して格納専用にする索引である","リレーショナル表をJSONドキュメントとして公開する仕組みである","分散データベース間の一貫性を保つための索引である"],
+ a:0, e:"Hybrid Vector Indexは、全文検索（キーワード）とベクトル検索（意味の近さ）を1つの索引で組み合わせて扱える点が特徴です。", l:L_VEC},
+{c:"new", q:"RAG（検索拡張生成）において、AI Vector Searchが担う範囲はどれか。",
+ ch:["回答文そのものを生成する","LLMの学習データを置き換える","根拠となる社内データを検索し、LLMに渡すところまで","LLMへの課金を管理する"],
+ a:2, e:"AI Vector Searchが担うのは「根拠となる社内データを探して渡す」部分までで、回答文の生成はLLM側の役割です。私的データを学習データとして公開せずに済む点がRAGの利点です。", l:L_VEC},
+{c:"new", q:"Lock-Free Reservations（ロックフリー予約）の制約として、正しいものはどれか。",
+ ch:["更新は加算・減算のみで、対象は主キーで特定した行である","任意の列を任意の式で更新できる","対象行は名前で検索して特定する","コミットはセッション終了時に自動で行われる"],
+ a:0, e:"Lock-Free Reservationsは、在庫数や残高のような列への加減算を、行ロックの待ちなしに並行実行できる仕組みです。更新は加減算のみ、対象は主キーで特定した行、という制約が頻出です。", l:L_EXAM},
+{c:"new", q:"Priority Transactions（優先トランザクション）の目的はどれか。",
+ ch:["すべてのトランザクションを先着順に直列化する","分散トランザクションの二相コミットを省略する","読取り専用トランザクションだけを高速化する","長時間トランザクションがUndoを抱えて他を妨げる場面で、優先度の高いトランザクションを守る"],
+ a:3, e:"Priority Transactionsは「重要処理を先に通す」ための制御です。通常の行ロックによる直列化（Lock-Free Reservationsとも別物）とは区別して理解します。", l:L_EXAM},
+{c:"new", q:"JSON Relational Duality Viewsについて、正しい説明はどれか。",
+ ch:["JSONドキュメントを専用のドキュメントストアに複製して保持する","表のデータをJSON形式でエクスポートするだけの機能である","実データは正規化されたリレーショナル表に1つだけ置き、JSONドキュメントとしても読み書きできる","JSON列に索引を付けるためのビューである"],
+ a:2, e:"Duality Viewsではデータは表に1つだけ置かれるため、ドキュメント側にコピーを二重持ちせず、不整合が起きません。「データを二重に持つ」従来の痛みをDBの機能で解消する仕組みです。", l:L_EXAM},
+{c:"new", q:"Blockchain表の特徴として、正しいものはどれか。",
+ ch:["更新と削除が自由に行える通常の表である","暗号資産の残高管理専用の表である","ブロックチェーン・ネットワークへ自動でデータを送信する表である","挿入専用で、行がハッシュで連鎖し、改ざん検出が目的である。削除やDROPには保持期間などの強い制限がある"],
+ a:3, e:"Blockchain表は挿入専用で、行が暗号ハッシュで連鎖するため改ざんを検出できます。削除やDROPには保持期間などの強い制限がある点も押さえます。", l:L_EXAM},
+{c:"new", q:"26aiのSQL BOOLEAN型について、正しい説明はどれか。",
+ ch:["BOOLEAN型は引き続きPL/SQLでのみ使用できる","BOOLEAN型はJSON列の中でのみ使用できる","BOOLEAN型の列には索引を作成できない","SQLでもネイティブに真偽値を列や条件に使えるようになった"],
+ a:3, e:"従来BOOLEANはPL/SQL限定でしたが、26ai（23ai系）ではSQLでもネイティブに真偽値を扱えます。従来との対比で覚えるのが試験対策のポイントです。", l:L_EXAM},
+{c:"new", q:"True Cacheについて、正しい説明はどれか。",
+ ch:["障害時にプライマリへ昇格するフェイルオーバー先である","Data Guardスタンバイの別名である","読取り性能を上げるためのキャッシュであり、フェイルオーバー先ではない","書込みも受け付ける分散キャッシュである"],
+ a:2, e:"最重要の区別です。True Cacheは読み取り性能を上げるための仕組みで、障害時にプライマリへ昇格することはできません。昇格できるのはData Guardのスタンバイです。", l:L_EXAM},
+{c:"new", q:"Globally Distributed DatabaseとRaftレプリケーションについて、正しい説明はどれか。",
+ ch:["分散すると結果整合性しか選べない","Raftベースのレプリケーションにより、分散環境でも一貫性とスループットを両立させる方向の仕組みである","Raftはバックアップ専用のプロトコルである","分散配置では全体を1つのデータベースとして扱えない"],
+ a:1, e:"データを地域ごとに分散配置しながら全体として扱う構成で、Raftベースのレプリケーションが一貫性の維持を担います。「分散＝結果整合性だけではない」点がポイントです。", l:L_EXAM},
+{c:"new", q:"SQL Firewallの導入手順として、正しい順序はどれか。",
+ ch:["強制 → 許可リスト作成 → 観察","許可リスト作成 → 強制 → 観察","観察（OBSERVE）→ 許可リストの作成 → 強制（ENFORCE）","観察 → 強制 → 許可リストの作成"],
+ a:2, e:"SQL Firewallは、まず観察モードで通常のSQLを記録し、そこから許可リストを作り、最後に強制モードで許可外のSQLをブロックします。DB内でSQLそのものを守る仕組みです。", l:L_SEC},
+{c:"new", q:"スキーマレベル権限の利点はどれか。",
+ ch:["オブジェクト単位ではなくスキーマ単位で権限をまとめ、付与・管理の手間と漏れを減らせる","権限チェックそのものを無効化できる","すべてのユーザーが自動的に全権限を持つようになる","監査が不要になる"],
+ a:0, e:"スキーマレベル権限は、オブジェクト単位の細かな付与をスキーマ単位にまとめることで、権限管理の手間と付与漏れを減らします。読取り専用ユーザの導入も同じ「守りの標準化」の流れです。", l:L_SEC},
+
+/* ---------- パフォーマンス（15問） ---------- */
+{c:"perf", q:"データベースのチューニングを進める基本姿勢として、正しいものはどれか。",
+ ch:["まず初期化パラメータを変更して様子を見る","症状を聞いて推測で対策する","ヒット率が上がるまでメモリーを増やす","待機イベントと統計に基づく診断から始め、影響の大きい対象から対策し、効果を数字で確認する"],
+ a:3, e:"チューニングは「推測」ではなく証拠ベースで進めます。目標を決め、待機イベントや統計でボトルネックを特定し、影響度の高いものから対策して、前後の指標で効果を測るのが基本です。", l:L_TUNE},
+{c:"perf", q:"AWRベースラインの主な目的はどれか。",
+ ch:["代表的な期間の性能データを保存し、問題発生時のデータと比較できるようにする","バックアップの世代管理を行う","ユーザーの監査証跡を保存する","実行計画を固定する"],
+ a:0, e:"ベースラインは「良いときの姿」を残すためのものです。メトリックの現在値だけで判断せず、ベースラインとの差で異常かどうかを見る考え方が頻出です。", l:L_TUNE},
+{c:"perf", q:"ASH（Active Session History）の役割はどれか。",
+ ch:["2つのスナップショット間の性能を報告書にまとめる","AWRデータを自動分析して推奨対策を出す","活動中のセッションをサンプリングして記録し、瞬間的な問題の分析に使う","SQLの実行計画を承認済みのものに固定する"],
+ a:2, e:"AWR＝蓄積された統計（期間の分析）、ASH＝セッションのサンプリング（瞬間の分析）、ADDM＝自動診断（推奨の提示）。この役割分担は必ず区別できるようにします。", l:L_TUNE},
+{c:"perf", q:"ADDM（Automatic Database Diagnostic Monitor）について、正しい説明はどれか。",
+ ch:["本番ワークロードを捕捉して再生する","列形式データをIM列ストアへ格納する","索引やマテリアライズド・ビューの追加を推奨する","AWRデータを自動分析し、ボトルネックと推奨対策を「所見と推奨」の形で出す"],
+ a:3, e:"ADDMはAWRデータを自動分析し、「どこから直すべきか」の見立てと推奨対策を提示します。期間の報告書であるAWRレポートそのものとは役割が違います。", l:L_TUNE},
+{c:"perf", q:"アプリケーションの監視で、モジュール名・アクション名・クライアント情報をセッションに設定するパッケージはどれか。",
+ ch:["DBMS_XPLAN","DBMS_STATS","DBMS_APPLICATION_INFO","DBMS_SPM"],
+ a:2, e:"DBMS_APPLICATION_INFOでモジュール／アクションを設定しておくと、AWRやASHの記録にもその名前で残り、業務処理の単位で性能を切り分けたり、トレースの対象を指定したりできます。", l:L_TUNE},
+{c:"perf", q:"実行計画の質を大きく左右するものはどれか。",
+ ch:["オプティマイザ統計情報の質。統計が古い・無いと、オプティマイザは行数を誤って見積もる","クライアントの画面デザイン","リスナーのポート番号","表の名前の長さ"],
+ a:0, e:"コストベース・オプティマイザは統計情報をもとにアクセス経路や結合順序を選びます。計画が悪い理由の多くは、土台になる統計情報の問題にあります。実行計画の確認（EXPLAIN PLAN、DBMS_XPLAN）が診断の基本動作です。", l:L_TUNE},
+{c:"perf", q:"SQL Access Advisorの対象範囲はどれか。",
+ ch:["個別のSQL1本だけ","メモリー配分だけ","待機イベントだけ","ワークロード全体を対象に、索引やマテリアライズド・ビューの追加・削除などスキーマ変更の推奨を出す"],
+ a:3, e:"個別SQLの相談はSQL Tuning Advisor、ワークロード全体でのスキーマ設計の相談はSQL Access Advisor、と対象範囲で区別します。索引は読み取りを速くしますが、更新は遅くなり領域も使う点に注意します。", l:L_TUNE},
+{c:"perf", q:"SQL Tuning Advisorが行う分析の観点に含まれないものはどれか。",
+ ch:["統計分析","SQLプロファイリング","本番ワークロードの再生","アクセス経路分析"],
+ a:2, e:"SQL Tuning Advisorは、統計分析、SQLプロファイリング、アクセス経路分析、SQL構造分析、代替計画分析の観点で推奨を出します。本番ワークロードの再生はDatabase Replayの役割です。", l:L_TUNE},
+{c:"perf", q:"SQL Performance Analyzer（SPA）について、正しい説明はどれか。",
+ ch:["本番ワークロードをタイミングまで含めて再生する","SQL Tuning Setに集めたSQLを変更前と変更後で実行・比較し、悪化したSQLを特定する。DMLは実行しない","承認済み計画をベースラインに登録する","セッションをサンプリングして記録する"],
+ a:1, e:"SPA＝SQL単位の影響分析、Database Replay＝ワークロード全体の再生、という区別が中心です。推奨の流れは「まずSPAでSQLの悪化を潰し、次にDatabase Replayで全体を確かめる」です。", l:L_TUNE},
+{c:"perf", q:"Database Replayについて、正しい説明はどれか。",
+ ch:["SQL単位で統計だけを比較する","DMLを実行せずに計画だけを比べる","索引の追加候補を提示する","本番のワークロードを捕捉し、タイミングや同時実行性まで含めてテスト環境で再生する"],
+ a:3, e:"Database Replayは本番ワークロードを捕捉し、競合やロックなど同時実行の影響まで含めてテスト環境で再生します。Real Application TestingはSPAとDatabase Replayの2つの道具からなります。", l:L_TUNE},
+{c:"perf", q:"SQL Plan Management（SPM）のSQL計画ベースラインについて、正しい説明はどれか。",
+ ch:["新しい計画が現れてもすぐには使われず、性能を検証（evolve）して承認されて初めてベースラインに追加される","新しい計画は常に自動で最優先に使われる","ベースラインは制御ファイルに保存される","ベースラインを使うと統計情報の収集が不要になる"],
+ a:0, e:"SPMは「予防」の仕組みです。オプティマイザは承認済み（accepted）の計画の中からのみ計画を選ぶため、統計変更やバージョンアップ後でも急な性能悪化を防げます。ベースラインはSQL Management Baseに保存されます。", l:L_TUNE},
+{c:"perf", q:"SQLプロファイルとSQL計画ベースラインの違いとして、正しいものはどれか。",
+ ch:["両者はまったく同じ仕組みである","プロファイルは承認済み計画の中から選ばせる仕組みである","プロファイルはオプティマイザへ補助的な統計情報を与え、より良い計画を選びやすくする。ベースラインは計画そのものを管理する","ベースラインはSQL Tuning Advisorの推奨でのみ作成される"],
+ a:2, e:"ベースライン＝計画の安定化と悪化の防止（計画そのものを管理）、プロファイル＝個別SQLの計画改善（補助的な統計情報を与える）。どちらも「計画を良くする道具」と一括りにしないことが大切です。", l:L_TUNE},
+{c:"perf", q:"PGAが不足した場合に起きることはどれか。",
+ ch:["バッファ・キャッシュが自動で拡張される","フラッシュバック・ログが生成される","ソートやハッシュ結合で一時領域への書き出しが増えて遅くなる","リスナーが再起動する"],
+ a:2, e:"PGAはセッションごとの作業メモリーです。不足するとソートなどが一時領域へ書き出され遅くなります。なお、メモリーを増やせば常に速くなるわけではなく、ボトルネックが別にある場合は効果がありません。", l:L_TUNE},
+{c:"perf", q:"データベース・インメモリー列ストア（IM列ストア）を有効化する初期化パラメータはどれか。",
+ ch:["INMEMORY_SIZE（SGA内にIM列ストアの領域を確保する。0のときは無効）","MEMORY_TARGETだけを指定すれば自動で有効になる","IM列ストア専用の表領域を作るパラメータ","PGA_AGGREGATE_TARGET"],
+ a:0, e:"有効化にはINMEMORY_SIZEの設定と、対象の表やパーティションへのINMEMORY属性の指定の両方が必要です。行形式（バッファ・キャッシュ）と列形式（IM列ストア）の二重持ちが前提で、置き換えではありません。格納状況はV$IM_SEGMENTSで確認できます。", l:L_INMEM},
+{c:"perf", q:"IM列ストアのPRIORITYについて、正しい説明はどれか。",
+ ch:["PRIORITYはポピュレーションの速度を決める","並びは CRITICAL > HIGH > MEDIUM > LOW > NONE で、NONEがデフォルト。NONEは自動では入らず、最初のフルスキャンでアクセスされたときにポピュレーションされる","デフォルトはCRITICALである","PRIORITYを指定すると圧縮率も自動で決まる"],
+ a:1, e:"PRIORITYは「順番」を決めるもので「速度」ではありません。NONE（デフォルト）はオンデマンドで、最初のフルスキャン時にポピュレーションされます。圧縮の指定（MEMCOMPRESS）には速度優先のFOR QUERYや容量優先のFOR CAPACITYなどがあります。", l:L_INMEM},
+
+/* ---------- マルチテナント（10問） ---------- */
+{c:"mt", q:"PDB$SEEDについて、正しい説明はどれか。",
+ ch:["新しいPDBを作成するためのテンプレートとなる、読取り専用のシードPDBである","ユーザーが自由に更新できる作業用PDBである","バックアップ専用のPDBである","CDBの制御ファイルを保持するPDBである"],
+ a:0, e:"CDBはCDB$ROOT、PDB$SEED（シード）、ユーザーPDBなどで構成されます。PDB$SEEDは新規PDB作成のテンプレートで、読取り専用です。", l:L_MULTI},
+{c:"mt", q:"共通ユーザー（common user）について、正しい説明はどれか。",
+ ch:["特定のPDB内にのみ存在する","名前は任意に決められる","CDB$ROOTでのみ接続できる","CDB全体に存在し、名前はC##で始まる必要がある"],
+ a:3, e:"共通ユーザーはCDB全体（ルートとすべてのPDB）に存在するユーザーで、名前の接頭辞C##が必須です（COMMON_USER_PREFIXで変更可能）。対して、特定のPDB内にのみ存在するのがローカルユーザーです。", l:L_MULTI},
+{c:"mt", q:"ローカルユーザーについて、正しい説明はどれか。",
+ ch:["CDB全体に存在する","特定のPDB内にのみ存在し、そのPDB内でのみ意味を持つ","C##で始まる名前が必須である","ルートでのみ作成できる"],
+ a:1, e:"ローカルユーザーは作成したPDBの中でのみ存在します。共通ユーザー（C##接頭辞、CDB全体）と対比して覚えます。", l:L_MULTI},
+{c:"mt", q:"PDBのクローニングについて、正しい説明はどれか。",
+ ch:["クローン元PDBは必ずクローズしなければならない","クローニングは同一CDB内でのみ可能である","クローン元を開いたままのホット・クローニングや、リモートCDBからのクローニングが可能である","クローニング後はメタデータの再作成が常に必要である"],
+ a:2, e:"現在のリリースでは、クローン元PDBを開いたまま複製するホット・クローニングや、データベース・リンク経由のリモート・クローニングが可能です。リフレッシュ可能PDBクローンも押さえます。", l:L_MULTI},
+{c:"mt", q:"PDBのアンプラグ／プラグについて、正しい説明はどれか。",
+ ch:["アンプラグするとPDBのデータファイルも自動で削除される","プラグにはバックアップからのリストアが必要である","互換性チェックは行われない","アンプラグ時にXMLメタデータファイルが生成され、それを使って別のCDBへプラグできる"],
+ a:3, e:"PDBをアンプラグすると、そのPDBを記述するXMLメタデータファイルが作られます。別のCDBへプラグする際は、このXMLを指定し、互換性がチェックされます。データの転送やPDB単位の移行の基本手段です。", l:L_MULTI},
+{c:"mt", q:"アプリケーション・コンテナについて、正しい説明はどれか。",
+ ch:["アプリケーション・ルートとアプリケーションPDBで構成され、アプリケーションのインストールやパッチ適用を一括して行える","単一のPDBを複製する仕組みである","アプリケーション専用のリスナー構成である","PDBのバックアップ方式の一種である"],
+ a:0, e:"アプリケーション・コンテナでは、共通のアプリケーション定義をアプリケーション・ルートに置き、複数のアプリケーションPDBで共有します。インストールやアップグレード、パッチを一括で適用できる点が試験範囲です。", l:L_MULTI},
+{c:"mt", q:"PDBロックダウン・プロファイルの役割はどれか。",
+ ch:["PDBの起動と停止をスケジュールする","PDB間のCPU配分を決める","PDBで許可する操作やパラメータ変更などを制限し、セキュリティを高める","PDBのバックアップを暗号化する"],
+ a:2, e:"ロックダウン・プロファイルは、PDB内で実行できる操作（ネットワークアクセスや特定の文の実行など）を制限する仕組みで、「マルチテナント・データベースの保護」の範囲です。", l:L_MULTI},
+{c:"mt", q:"CDBレベルのリソース管理について、正しい説明はどれか。",
+ ch:["PDBごとに専用のインスタンスが必要である","CDBプラン（Oracle Resource Manager）で、PDB間のCPU配分などをshares等で制御できる","PDB間のリソース配分は変更できない","リソース管理はアプリケーション側でのみ行う"],
+ a:1, e:"Oracle Resource ManagerのCDBプランを使うと、複数のPDBの間でCPUなどのリソース配分を制御できます。PDB内ではPDBプランでさらに細分化できます。", l:L_MULTI},
+{c:"mt", q:"PDBの状態の保存（SAVE STATE）について、正しい説明はどれか。",
+ ch:["PDBのデータファイルを保存する機能である","バックアップを取得する機能である","監査証跡を保存する機能である","PDBのオープン状態を保存しておき、CDBの再起動時にその状態で自動的に開く機能である"],
+ a:3, e:"ALTER PLUGGABLE DATABASE ... SAVE STATEでPDBのオープン・モードを保存すると、CDB再起動時に同じ状態で自動オープンされます。不要になればDISCARD STATEで破棄します。", l:L_MULTI},
+{c:"mt", q:"以前のリリースのPDBを新しいリリースへアップグレードする方法として、適切なものはどれか。",
+ ch:["PDBをアンプラグし、新しいリリースのCDBへプラグしてからアップグレードする","PDB単体では絶対にアップグレードできない","PDBを削除して作り直すしかない","データ・ポンプでの全量移行が必須である"],
+ a:0, e:"チェックリストの「以前のリリースのPDBのアップグレードおよびPDBの転送」に当たります。アンプラグ／プラグで新しいCDBへ移し、そこでアップグレードするのが代表的な手順です。", l:L_UPG},
+
+/* ---------- バックアップ／リカバリ（10問） ---------- */
+{c:"br", q:"RMANリカバリ・カタログについて、正しい説明はどれか。",
+ ch:["制御ファイルの代替にはならない","制御ファイルとは別のリポジトリにバックアップ・メタデータを保持し、複数データベースの管理や長期の履歴保持ができる","カタログを使うとバックアップが不要になる","カタログはスタンバイ専用の仕組みである"],
+ a:1, e:"RMANは通常、制御ファイルにバックアップ履歴を記録しますが、保持期間に限界があります。リカバリ・カタログを使うと専用リポジトリにメタデータを保持でき、複数DBの一元管理や長期保持、スクリプトの格納ができます。", l:L_BR},
+{c:"br", q:"増分バックアップのレベル0について、正しい説明はどれか。",
+ ch:["増分戦略の基礎となるバックアップで、データファイルのすべてのブロックを読み取る全体バックアップに相当する","変更ブロックだけを読むバックアップである","レベル0はリストアに使えない","レベル1の後にだけ取得できる"],
+ a:0, e:"レベル0は増分バックアップの土台で、内容は全体バックアップと同様です。レベル1は前回のバックアップ以降に変更されたブロックだけを取得します。", l:L_BR},
+{c:"br", q:"ブロック・チェンジ・トラッキングの役割はどれか。",
+ ch:["データブロックの破損を自動修復する","表領域を暗号化する","監査ログを圧縮する","変更されたブロックを記録し、増分バックアップで対象ブロックを高速に特定できるようにする"],
+ a:3, e:"ブロック・チェンジ・トラッキングを有効にすると、変更ブロックが専用ファイルに記録され、増分バックアップ時に全ブロックを走査せずに対象を特定できます。RMANのチューニングの定番です。", l:L_BR},
+{c:"br", q:"フラッシュバック・データベースを利用するための前提はどれか。",
+ ch:["リカバリ・カタログが必須である","フラッシュバック・ログがフラッシュ・リカバリ領域に生成されるよう構成し、フラッシュバックを有効化する","データベースをNOARCHIVELOGモードにする","すべての表に主キーが必要である"],
+ a:1, e:"フラッシュバック・データベースは、蓄積されたフラッシュバック・ログを使ってデータベースを過去の時点へ巻き戻します。有効化とログの保持（保持目標）が前提で、メディア障害そのものの修復手段ではありません。", l:L_BR},
+{c:"br", q:"ARCHIVELOGモードが必要となる理由はどれか。",
+ ch:["オンライン（ホット）バックアップや、ポイント・イン・タイム・リカバリを可能にするため","索引の作成を高速化するため","マルチテナント構成の前提であるため","監査を有効化するため"],
+ a:0, e:"ARCHIVELOGモードではREDOログがアーカイブされるため、稼働中のバックアップや、障害直前までのポイント・イン・タイム・リカバリが可能になります。NOARCHIVELOGではコールド・バックアップからの全体リカバリが基本です。", l:L_BR},
+{c:"br", q:"ポイント・イン・タイム・リカバリ（不完全リカバリ）について、正しい説明はどれか。",
+ ch:["障害の発生した正確な瞬間まで必ず戻すリカバリである","指定した時刻やSCNまでの状態にデータベースを戻すリカバリで、実行後はRESETLOGSで開く","バックアップなしで実行できる","単一の表だけを対象とするリカバリである"],
+ a:1, e:"不完全リカバリは、誤操作の直前など、任意の過去時点へ戻すリカバリです。現在のREDOの流れを断ち切るため、オープン時にRESETLOGSを指定し、新しいインカネーションが始まります。単一表の巻き戻しには表のポイント・イン・タイム・リカバリなど別の手段もあります。", l:L_BR},
+{c:"br", q:"不完全リカバリ後にデータベースを開く際の指定はどれか。",
+ ch:["OPEN NORESETLOGS","ALTER DATABASE OPEN RESETLOGS","OPEN READ ONLYで十分である","指定なしで自動的に開く"],
+ a:1, e:"不完全リカバリ（ポイント・イン・タイム・リカバリ）の後は、REDOログを初期化して新しいインカネーションを開始するため、ALTER DATABASE OPEN RESETLOGSで開きます。その後は速やかに全体バックアップを取り直すのが定石です。", l:L_BR},
+{c:"br", q:"RMANのDUPLICATEコマンドについて、正しい説明はどれか。",
+ ch:["表単位の複製専用コマンドである","制御ファイルだけを複製する","稼働中のソースDBから直接複製するアクティブ複製や、バックアップをもとにした複製で、テスト用などの複製データベースを作成できる","複製先は同一ホストでなければならない"],
+ a:2, e:"DUPLICATEは複製データベースを作るためのコマンドです。ソースDBから直接データを転送するアクティブ複製と、バックアップ・セットを使う方式があり、チェックリストの「データベースの複製」に当たります。", l:L_BR},
+{c:"br", q:"トランスポータブル表領域について、正しい説明はどれか。",
+ ch:["データファイルとメタデータ（データ・ディクショナリ情報）を移動し、プラットフォーム間でも表領域を転送できる","REDOログを転送する仕組みである","表をCSVに変換して転送する","同一プラットフォーム内でしか使えない"],
+ a:0, e:"トランスポータブル表領域は、データファイルをコピーし、メタデータをエクスポート／インポートすることで表領域を別のDBへ差し込む仕組みです。エンディアンが異なるプラットフォーム間ではRMANによる変換が必要です。チェックリストの「プラットフォーム間におけるデータの転送」に対応します。", l:L_BR},
+{c:"br", q:"大きなデータファイルのバックアップを並列化するRMANの指定はどれか。",
+ ch:["COMPRESSED BACKUPSET","SECTION SIZEを指定し、1つのファイルを複数のセクションに分けて複数チャネルで並行バックアップする","MAXSETSIZEを小さくする","DURATIONを指定する"],
+ a:1, e:"SECTION SIZEを使うと、大きなファイルをセクション単位に分割し、複数チャネルで並行してバックアップできます（マルチセクション・バックアップ）。チャネルの割当てや多重化と並んで、RMAN操作のチューニングの代表例です。", l:L_BR},
+
+/* ---------- デプロイ／パッチ／アップグレード（10問） ---------- */
+{c:"dep", q:"Oracle Restartについて、正しい説明はどれか。",
+ ch:["クラスタ専用の機能である","パッチ適用ツールである","データベース作成ツールである","スタンドアロン環境で、データベースやリスナーなどのコンポーネントを依存関係に従って自動再起動・管理する"],
+ a:3, e:"Oracle Restartは、単一サーバー環境でGrid Infrastructureの一部として動作し、障害時やサーバー再起動時にコンポーネントを自動で再起動します。チェックリストの「Oracle Restartの構成」に当たります。", l:L_UPG},
+{c:"dep", q:"適用済みパッチを確認するOPatchのコマンドはどれか。",
+ ch:["opatch apply","opatch lsinventory","opatch rollback","opatch prereq"],
+ a:1, e:"opatch lsinventoryで、Oracleホームに適用済みの中間パッチの一覧を確認できます。applyは適用、rollbackはロールバック、prereqは前提条件チェックです。", l:L_UPG},
+{c:"dep", q:"DBCAを非対話（サイレント）モードで実行する指定はどれか。",
+ ch:["-batch","-silentオプションにレスポンス・ファイルやパラメータを指定して実行する","-autoオプション","GUIを最小化するオプション"],
+ a:1, e:"DBCAは -silent を指定すると、レスポンス・ファイルやコマンドラインのパラメータで非対話にデータベースを作成できます。スクリプト化や自動化の場面で使います。", l:L_EXAM},
+{c:"dep", q:"AutoUpgradeについて、正しい説明はどれか。",
+ ch:["アップグレードの事前チェックから実行、事後処理までを自動化し、複数のデータベースの一括アップグレードもできる公式ツールである","パッチの自動ダウンロード専用ツールである","アプリケーションのアップグレードツールである","旧バージョンへのダウングレード専用ツールである"],
+ a:0, e:"AutoUpgradeはOracle Databaseのアップグレードを自動化する公式ツールで、事前チェック（修正可能な問題の自動修正を含む）からアップグレード、事後処理までを担います。複数DBの一括処理や再開可能な点も特徴です。", l:L_UPG},
+{c:"dep", q:"Grid Infrastructureのアップグレードについて、正しい説明はどれか。",
+ ch:["全ノードを必ず同時に停止する必要がある","アップグレードはOracleホームの差し替えでは行えない","ローリング・アップグレードにより、ノードを順に切り替えながらクラスタ全体の停止を避けられる","Grid Infrastructureはアップグレードできない"],
+ a:2, e:"Grid Infrastructureはローリング・アップグレードに対応し、ノード単位で順に新しいバージョンへ切り替えることで、サービスを継続したままアップグレードできます。チェックリストの「Oracle Grid Infrastructureのアップグレード」に当たります。", l:L_UPG},
+{c:"dep", q:"四半期ごとに提供されるRelease Update（RU）について、正しい説明はどれか。",
+ ch:["セキュリティ修正だけを含む","新機能は一切含まれない","セキュリティ修正に加えて、機能修正や小さな機能拡張などを含む累積的な更新である","RUはダウングレード専用の仕組みである"],
+ a:2, e:"RUは四半期ごとに提供される累積的な更新で、セキュリティ修正に加えて回帰修正や小さな機能拡張を含みます。セキュリティ中心のRelease Update Revision（RUR）との違いも押さえます。パッチ適用はOPatchで行います。", l:L_UPG},
+{c:"dep", q:"アウト・オブ・プレース（out-of-place）パッチ適用の利点はどれか。",
+ ch:["パッチ適用が不要になる","新しいOracleホームにパッチを適用してから切り替えるため、適用作業中のダウンタイムを短くでき、切り戻しも容易である","データファイルのバックアップが不要になる","リスナーの再構成が不要になる"],
+ a:1, e:"out-of-place方式では、新しいOracleホームを用意してそちらにパッチを適用し、準備ができてからホームを切り替えます。インプレース方式に比べてダウンタイムを短縮でき、問題時の切り戻しも容易です。Grid Infrastructureのパッチ適用でも推奨される方式です。", l:L_UPG},
+{c:"dep", q:"DBCAでCDBを作成する際の説明として、正しいものはどれか。",
+ ch:["PDBはDBCAでは作成できない","CDB作成時にPDBを同時に作成できる","PDBの作成には必ずSQL文が必要である","CDBにはPDBを1つしか作れない"],
+ a:1, e:"DBCAではCDBの作成と同時にPDBを作成できます。チェックリストの「DBCAを使用したデータベースの作成」と、マルチテナント分野の「DBCAを使用したCDBの作成およびPDBの作成」の両方に関わる基本事項です。", l:L_MULTI},
+{c:"dep", q:"アップグレード前の事前確認について、正しい説明はどれか。",
+ ch:["事前確認ツール（preupgrade）で非推奨機能の使用や不足している前提条件などを検出し、先に対処できる","事前確認はアップグレード後にしか行えない","事前確認では問題は検出できない","アップグレードに事前確認は不要である"],
+ a:0, e:"アップグレード前にはpreupgradeツール（AutoUpgradeの事前チェックを含む）で、非推奨・廃止機能の使用やパラメータの問題などを洗い出します。あわせて、アップグレード・ガイドの「変更、サポート終了および非推奨」の章を確認するのが定石です。", l:L_UPG},
+{c:"dep", q:"Oracle Grid Infrastructureを構成する主なコンポーネントはどれか。",
+ ch:["RMANとData Pump","Oracle ClusterwareとOracle ASM","リスナーとSQL*Plusだけ","Enterprise Managerだけ"],
+ a:1, e:"Grid Infrastructureは、サーバー・プールやクラスタ管理を担うOracle Clusterwareと、ストレージ管理のOracle ASMで構成されます。スタンドアロン環境ではOracle Restartとして同じ基盤を使います。", l:L_UPG}
+];
+
+/* ===== 記録の保存（localStorage キャッシュ + Gist 同期） ===== */
+const LS_KEY = "oracleQuiz.v1";
+const GIST_FILE = "oracle-quiz.json";
+let store = loadLocal() || { updatedAt: 0, stats: {}, wrong: [] };
+let settings = loadSettings();
+let saveTimer = null;
+
+function loadLocal() {
+  try { const s = localStorage.getItem(LS_KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; }
+}
+function loadSettings() {
+  try { const s = localStorage.getItem(LS_KEY + ".settings"); return s ? JSON.parse(s) : { token: "", gistId: "" }; }
+  catch (e) { return { token: "", gistId: "" }; }
+}
+function persistLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(store)); } catch (e) {} }
+function persistSettings() { try { localStorage.setItem(LS_KEY + ".settings", JSON.stringify(settings)); } catch (e) {} }
+function setSyncState(t) { document.getElementById("syncState").textContent = t ? "（" + t + "）" : ""; }
+
+function scheduleSave() {
+  persistLocal();
+  if (!settings.token || !settings.gistId) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(pushGist, 1500);
+}
+async function gistFetch(method, body) {
+  const res = await fetch("https://api.github.com/gists/" + settings.gistId, {
+    method: method,
+    headers: {
+      "Authorization": "Bearer " + settings.token,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json"
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) throw new Error("GitHub API error: " + res.status);
+  return res.json();
+}
+async function pullGist() {
+  if (!settings.token || !settings.gistId) return;
+  try {
+    setSyncState("同期中…");
+    const g = await gistFetch("GET");
+    const f = g.files && g.files[GIST_FILE];
+    if (f && f.content) {
+      const remote = JSON.parse(f.content);
+      if (remote && typeof remote.updatedAt === "number" && remote.updatedAt > store.updatedAt) {
+        store = remote;
+        persistLocal();
+      }
+    }
+    setSyncState("Gist同期済み");
+  } catch (e) { setSyncState("同期できませんでした"); }
+}
+async function pushGist() {
+  if (!settings.token || !settings.gistId) return;
+  try {
+    setSyncState("保存中…");
+    const body = { files: {} };
+    body.files[GIST_FILE] = { content: JSON.stringify(store, null, 2) };
+    await gistFetch("PATCH", body);
+    setSyncState("Gist同期済み");
+  } catch (e) { setSyncState("保存できませんでした"); }
+}
+function recordAnswer(qIdx, correct) {
+  const q = QUESTIONS[qIdx];
+  const s = store.stats[q.c] || (store.stats[q.c] = { tried: 0, correct: 0 });
+  s.tried++; if (correct) s.correct++;
+  const wi = store.wrong.indexOf(qIdx);
+  if (!correct && wi < 0) store.wrong.push(qIdx);
+  if (correct && wi >= 0) store.wrong.splice(wi, 1);
+  store.updatedAt = Date.now();
+  scheduleSave();
+}
+
+/* ===== 画面制御 ===== */
+const views = ["viewHome", "viewQuiz", "viewResult", "viewSettings"];
+function show(id) {
+  views.forEach(v => document.getElementById(v).classList.toggle("hidden", v !== id));
+  window.scrollTo(0, 0);
+}
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+function renderHome() {
+  let tried = 0, correct = 0;
+  Object.keys(CATS).forEach(k => {
+    const s = store.stats[k];
+    if (s) { tried += s.tried; correct += s.correct; }
+  });
+  document.getElementById("totalStat").innerHTML = tried === 0
+    ? "まだ記録がありません"
+    : "通算 <b>" + tried + "</b> 問に挑戦 ／ 正解 <b>" + correct + "</b> 問（正答率 " + Math.round(correct / tried * 100) + "%）";
+  const cs = document.getElementById("catStats");
+  cs.innerHTML = "";
+  Object.keys(CATS).forEach(k => {
+    const s = store.stats[k] || { tried: 0, correct: 0 };
+    const row = document.createElement("div");
+    row.className = "cat-row";
+    row.innerHTML = "<span>" + CATS[k] + "</span><span class='stat'>" +
+      (s.tried === 0 ? "未挑戦" : s.tried + "問 ／ 正答率 " + Math.round(s.correct / s.tried * 100) + "%") + "</span>";
+    cs.appendChild(row);
+  });
+  const cb = document.getElementById("catButtons");
+  cb.innerHTML = "";
+  Object.keys(CATS).forEach(k => {
+    const b = document.createElement("button");
+    b.className = "btn secondary";
+    b.textContent = CATS[k] + "ドリル（10問）";
+    b.addEventListener("click", () => startDrill(k));
+    cb.appendChild(b);
+  });
+  document.getElementById("btnReview").disabled = store.wrong.length === 0;
+  show("viewHome");
+}
+
+/* ===== ドリル ===== */
+let session = null;
+function startDrill(mode) {
+  let pool;
+  if (mode === "all") pool = QUESTIONS.map((_, i) => i);
+  else if (mode === "review") pool = store.wrong.slice();
+  else pool = QUESTIONS.map((q, i) => q.c === mode ? i : -1).filter(i => i >= 0);
+  if (pool.length === 0) return;
+  const picked = shuffle(pool).slice(0, 10);
+  session = {
+    mode: mode,
+    items: picked.map(qIdx => {
+      const q = QUESTIONS[qIdx];
+      const order = shuffle([0, 1, 2, 3]);
+      return { qIdx: qIdx, choices: order.map(i => q.ch[i]), answer: order.indexOf(q.a) };
+    }),
+    pos: 0, score: 0, answered: false
+  };
+  show("viewQuiz");
+  renderQuestion();
+}
+function renderQuestion() {
+  const it = session.items[session.pos];
+  const q = QUESTIONS[it.qIdx];
+  document.getElementById("qProgress").textContent = (session.pos + 1) + " / " + session.items.length + " 問";
+  document.getElementById("qCat").textContent = CATS[q.c];
+  document.getElementById("qText").textContent = q.q;
+  document.getElementById("qFeedback").innerHTML = "";
+  document.getElementById("btnNext").classList.add("hidden");
+  session.answered = false;
+  const box = document.getElementById("qChoices");
+  box.innerHTML = "";
+  it.choices.forEach((text, i) => {
+    const b = document.createElement("button");
+    b.className = "choice";
+    b.textContent = (i + 1) + ". " + text;
+    b.addEventListener("click", () => answer(i));
+    box.appendChild(b);
+  });
+}
+function answer(i) {
+  if (session.answered) return;
+  session.answered = true;
+  const it = session.items[session.pos];
+  const q = QUESTIONS[it.qIdx];
+  const correct = i === it.answer;
+  if (correct) session.score++;
+  recordAnswer(it.qIdx, correct);
+  const btns = document.querySelectorAll("#qChoices .choice");
+  btns.forEach((b, bi) => {
+    b.disabled = true;
+    if (bi === it.answer) b.classList.add("correct");
+    else if (bi === i) b.classList.add("wrong");
+    else b.classList.add("dim");
+  });
+  const fb = document.getElementById("qFeedback");
+  let html = "<div class='result-msg " + (correct ? "ok" : "ng") + "'>" +
+    (correct ? "正解です" : "不正解です（正解は " + (it.answer + 1) + "）") + "</div>";
+  html += "<div class='explain'>" + escapeHtml(q.e);
+  if (q.l) html += "<br>勉強先: <a href='" + q.l[1] + "' target='_blank' rel='noopener'>" + escapeHtml(q.l[0]) + "</a>";
+  html += "</div>";
+  fb.innerHTML = html;
+  const next = document.getElementById("btnNext");
+  next.textContent = session.pos + 1 < session.items.length ? "次の問題へ" : "結果を見る";
+  next.classList.remove("hidden");
+}
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+document.getElementById("btnNext").addEventListener("click", () => {
+  session.pos++;
+  if (session.pos < session.items.length) { renderQuestion(); return; }
+  document.getElementById("rScore").textContent = session.score + " / " + session.items.length;
+  document.getElementById("rMode").textContent =
+    session.mode === "all" ? "全分野ドリル" :
+    session.mode === "review" ? "復習ドリル" : CATS[session.mode] + "ドリル";
+  show("viewResult");
+});
+document.getElementById("btnAll").addEventListener("click", () => startDrill("all"));
+document.getElementById("btnReview").addEventListener("click", () => startDrill("review"));
+document.getElementById("btnHome").addEventListener("click", renderHome);
+document.getElementById("btnReset").addEventListener("click", () => {
+  if (!confirm("回答記録をすべて消します。よろしいですか？")) return;
+  store = { updatedAt: Date.now(), stats: {}, wrong: [] };
+  scheduleSave();
+  renderHome();
+});
+
+/* ===== 設定 ===== */
+document.getElementById("btnSettings").addEventListener("click", () => {
+  document.getElementById("inToken").value = settings.token || "";
+  document.getElementById("inGistId").value = settings.gistId || "";
+  document.getElementById("setMsg").textContent = "";
+  show("viewSettings");
+});
+document.getElementById("btnBackHome").addEventListener("click", renderHome);
+document.getElementById("btnCreateGist").addEventListener("click", async () => {
+  const msg = document.getElementById("setMsg");
+  const token = document.getElementById("inToken").value.trim();
+  if (!token) { msg.className = "msg ng"; msg.textContent = "先にGitHubトークンを入力してください。"; return; }
+  msg.className = "msg"; msg.textContent = "Gistを作成しています…";
+  try {
+    const res = await fetch("https://api.github.com/gists", {
+      method: "POST",
+      headers: {
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        description: "oracle-quiz 記録",
+        public: false,
+        files: (function () { const f = {}; f[GIST_FILE] = { content: JSON.stringify(store, null, 2) }; return f; })()
+      })
+    });
+    if (!res.ok) throw new Error("GitHub API error: " + res.status);
+    const g = await res.json();
+    document.getElementById("inGistId").value = g.id;
+    msg.className = "msg ok"; msg.textContent = "Gistを作成しました。「保存して同期」を押してください。";
+  } catch (e) { msg.className = "msg ng"; msg.textContent = "作成に失敗しました: " + e.message; }
+});
+document.getElementById("btnSaveSettings").addEventListener("click", async () => {
+  const msg = document.getElementById("setMsg");
+  settings.token = document.getElementById("inToken").value.trim();
+  settings.gistId = document.getElementById("inGistId").value.trim();
+  persistSettings();
+  msg.className = "msg"; msg.textContent = "保存しました。";
+  if (settings.token && settings.gistId) {
+    await pullGist();
+    await pushGist();
+    msg.className = "msg ok"; msg.textContent = "保存して同期しました。";
+  }
+  renderHome();
+});
+
+/* ===== 起動 ===== */
+renderHome();
+pullGist().then(renderHome);
+</script>
+</body>
+</html>
