@@ -29,6 +29,7 @@
   .status .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#b9b5a2;margin-bottom:4px;}
   .status .item{font-size:22px;font-weight:700;}
   .status .item.idle{color:#b9b5a2; font-weight:500;}
+  .status .note{font-size:14px;color:#e7e2d2;margin-top:3px;line-height:1.45;word-break:break-word;}
   .status .timer{font-family:var(--mono);font-size:14px;color:#e7c9a9;margin-top:6px;}
   .status .started{font-size:12px;color:#8f8b78;margin-top:2px;}
 
@@ -257,6 +258,7 @@
   <div class="status">
     <div class="eyebrow">記録中</div>
     <div class="item idle" id="currentItem">未開始</div>
+    <div class="note" id="currentNote" style="display:none;"></div>
     <div class="timer" id="currentTimer"></div>
     <div class="started" id="currentStarted"></div>
   </div>
@@ -872,6 +874,7 @@ async function render(showTimeWarning){
   if(todayBar) todayBar.style.display = isToday(viewDate) ? 'none' : 'flex';
 
   const itemEl = document.getElementById('currentItem');
+  const noteEl = document.getElementById('currentNote');
   const startedEl = document.getElementById('currentStarted');
   const timerEl = document.getElementById('currentTimer');
   const currentBelongsToView = current && dateKey(new Date(current.start)) === dateKey(viewDate);
@@ -879,10 +882,15 @@ async function render(showTimeWarning){
   if(currentBelongsToView){
     itemEl.textContent = current.item;
     itemEl.classList.remove('idle');
+    if(noteEl){
+      noteEl.textContent = current.note || '';
+      noteEl.style.display = current.note ? '' : 'none';
+    }
     startedEl.textContent = fmtTime(current.start) + ' 開始';
   }else{
     itemEl.textContent = '未開始';
     itemEl.classList.add('idle');
+    if(noteEl){ noteEl.textContent = ''; noteEl.style.display = 'none'; }
     startedEl.textContent = '';
     if(timerEl) timerEl.textContent = '';
   }
@@ -1003,7 +1011,9 @@ async function render(showTimeWarning){
           '<span class="stime">'+fmtTime(current.start)+'</span>'+
           '<span class="name">'+esc(current.item)+'</span>'+
           '<span class="dur">記録中</span>'+
-        '</div>' + (editingCurrent ? '' : '<div class="note placeholder">タップして編集</div>');
+        '</div>' + (editingCurrent ? '' : (current.note
+          ? '<div class="note">'+esc(current.note)+'</div>'
+          : '<div class="note placeholder">タップして編集</div>'));
       div.querySelector('.entry-main').addEventListener('click', ()=> openCurrentEdit());
       const curNoteEl = div.querySelector('.note');
       if(curNoteEl) curNoteEl.addEventListener('click', ()=> openCurrentEdit());
