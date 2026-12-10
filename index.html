@@ -1802,11 +1802,48 @@ document.getElementById('importBackupFile').addEventListener('change', (ev)=>{
 
 document.getElementById('endBtn').addEventListener('click', ()=> switchTo(null));
 document.getElementById('undoBtn').addEventListener('click', ()=> undoLast());
-document.getElementById('prevDay').addEventListener('click', ()=>{ viewDate = new Date(viewDate.getTime()-86400000); editingIndex=null; gridSelStart=null; gridSelEnd=null; render(); });
-document.getElementById('nextDay').addEventListener('click', ()=>{ viewDate = new Date(viewDate.getTime()+86400000); editingIndex=null; gridSelStart=null; gridSelEnd=null; render(); });
+function changeDay(delta){
+  viewDate = new Date(viewDate.getTime() + delta*86400000);
+  editingIndex=null; editingCurrent=false; gridSelStart=null; gridSelEnd=null;
+  render();
+}
+document.getElementById('prevDay').addEventListener('click', ()=> changeDay(-1));
+document.getElementById('nextDay').addEventListener('click', ()=> changeDay(1));
+
+// swipe left/right on the main screen to move to the next/previous day.
+// Ignored while editing or in the grid/period/export areas, on form fields,
+// for multi-touch, and for swipes starting at the screen edge (browser back gesture).
+let swipeStart = null;
+let suppressClickUntil = 0;
+document.addEventListener('touchstart', (ev)=>{
+  swipeStart = null;
+  if(ev.touches.length !== 1) return;
+  const t = ev.touches[0];
+  if(t.clientX < 24 || t.clientX > window.innerWidth - 24) return;
+  const el = ev.target;
+  if(el.closest && el.closest('input, select, textarea, .edit-panel, .item-editor, .gridbox, .periodbox, .exportbar')) return;
+  swipeStart = {x: t.clientX, y: t.clientY, time: Date.now()};
+}, {passive: true});
+document.addEventListener('touchend', (ev)=>{
+  if(!swipeStart || ev.changedTouches.length !== 1){ swipeStart = null; return; }
+  const t = ev.changedTouches[0];
+  const dx = t.clientX - swipeStart.x;
+  const dy = t.clientY - swipeStart.y;
+  const dt = Date.now() - swipeStart.time;
+  swipeStart = null;
+  if(dt > 1000 || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  suppressClickUntil = Date.now() + 500; // the tap that ends the swipe must not press a button or open an edit
+  changeDay(dx < 0 ? 1 : -1); // swipe left: next day, swipe right: previous day
+}, {passive: true});
+document.addEventListener('click', (ev)=>{
+  if(Date.now() < suppressClickUntil){
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+}, true);
 document.getElementById('editItemsBtn').addEventListener('click', ()=>{ showItemEditor = !showItemEditor; render(); });
 document.getElementById('moreItemsBtn').addEventListener('click', ()=>{ showAllItems = !showAllItems; render(); });
-document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = new Date(); editingIndex=null; gridSelStart=null; gridSelEnd=null; render(); });
+document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = new Date(); editingIndex=null; editingCurrent=false; gridSelStart=null; gridSelEnd=null; render(); });
 
 (async function init(){
   try{ document.getElementById('nameInput').value = fetchPersonName(); }catch(e){}
