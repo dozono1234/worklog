@@ -25,7 +25,13 @@
     -webkit-tap-highlight-color: transparent;
   }
   .wrap{max-width:480px;margin:0 auto;padding:14px 14px 40px;}
-  .status{background:var(--ink);color:var(--paper);border-radius:14px;padding:16px 18px;margin-bottom:14px;}
+  .statusrow{display:flex;gap:8px;margin-bottom:14px;align-items:stretch;}
+  .status{background:var(--ink);color:var(--paper);border-radius:14px;padding:16px 18px;flex:1;min-width:0;}
+  button.punch-in{width:84px;flex-shrink:0;border:1px solid var(--ink);background:var(--panel);color:var(--ink);border-radius:14px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit;line-height:1.35;padding:8px 4px;}
+  button.punch-in .ptime{display:block;font-size:12px;font-weight:600;color:var(--muted);font-family:var(--mono);}
+  button.punch-in:active{transform:scale(0.97);}
+  button.punch-in:disabled{opacity:.55;cursor:default;}
+  button.punch-in:disabled:active{transform:none;}
   .status .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#b9b5a2;margin-bottom:4px;}
   .status .item{font-size:22px;font-weight:700;}
   .status .item.idle{color:#b9b5a2; font-weight:500;}
@@ -137,6 +143,7 @@
   .edit-actions{display:flex;gap:6px;margin-top:8px;}
   .edit-actions button{border:none;border-radius:6px;padding:7px 10px;font-size:12px;cursor:pointer;}
   .edit-actions .save{background:var(--accent);color:#fff;}
+  .edit-actions .endat{background:var(--ink);color:var(--paper);}
   .edit-actions .cancel{background:none;color:var(--muted);}
   .edit-actions .delete{background:none;color:var(--danger);margin-left:auto;}
   .edit-warn{font-size:11.5px;color:var(--danger);margin-top:4px;}
@@ -257,12 +264,15 @@
 
   <div class="storagewarn" id="storageWarn">この端末に記録を保存できませんでした(プライベートブラウズ中などの可能性があります)。閉じると記録が消えます</div>
 
-  <div class="status">
-    <div class="eyebrow">記録中</div>
-    <div class="item idle" id="currentItem">未開始</div>
-    <div class="note" id="currentNote" style="display:none;"></div>
-    <div class="timer" id="currentTimer"></div>
-    <div class="started" id="currentStarted"></div>
+  <div class="statusrow">
+    <div class="status">
+      <div class="eyebrow">記録中</div>
+      <div class="item idle" id="currentItem">未開始</div>
+      <div class="note" id="currentNote" style="display:none;"></div>
+      <div class="timer" id="currentTimer"></div>
+      <div class="started" id="currentStarted"></div>
+    </div>
+    <button type="button" class="punch-in" id="punchInBtn">出社</button>
   </div>
 
   <div class="gridhead">
@@ -371,6 +381,7 @@
 <script>
 const DEFAULT_ITEMS = ["出社","セットアップフォロー","スケジュール","サイジング作成","会議","休憩","打合せ","電話対応","質疑回答","社内キックオフ","退社"];
 const PUNCH_ITEMS = ["出社","退社"]; // styled distinctly
+const PUNCH_IN_ITEM = "出社"; // has its own button beside the status display, not in the item grid
 
 let items = DEFAULT_ITEMS.slice();
 let viewDate = new Date();
@@ -379,6 +390,7 @@ const entriesCache = {}; // dateKey -> array of {item,start,end,note}
 let storageOK = true;
 let editingIndex = null;
 let editingCurrent = false;
+let editWarnMsg = ''; // warning shown in the ongoing record's edit panel
 let showItemEditor = false;
 let editingItemName = null; // item currently being renamed in the editor panel
 let showPeriodPanel = false;
@@ -679,6 +691,7 @@ function openEdit(index){
 function openCurrentEdit(){
   editingCurrent = !editingCurrent;
   if(editingCurrent) editingIndex = null;
+  editWarnMsg = '';
   render();
 }
 
@@ -687,9 +700,11 @@ async function saveCurrentEdit(item, startStr, note){
   if(!items.includes(item)) return;
   const newStart = timeStrToTs(viewDate, startStr);
   if(newStart > nowForViewDate()){
-    render(true);
+    editWarnMsg = '開始は現在時刻より前の時刻にしてください';
+    render();
     return;
   }
+  editWarnMsg = '';
   if(PUNCH_ITEMS.includes(item)){
     // changing an ongoing record to a punch item (出社/退社) ends it as an instant marker
     const d = new Date(newStart);
@@ -708,6 +723,48 @@ async function saveCurrentEdit(item, startStr, note){
   current.item = item;
   current.start = newStart;
   current.note = note.trim();
+  persistCurrent(current);
+  editingCurrent = false;
+  render();
+}
+
+// end the ongoing record at a chosen time (for when pressing end was forgotten),
+// applying any item/start/note changes made in the same edit panel
+async function endCurrentAt(item, startStr, endStr, note){
+  if(!current) return;
+  if(!items.includes(item)) return;
+  if(!endStr){
+    editWarnMsg = '終了時刻を入れてください';
+    render();
+    return;
+  }
+  const newStart = timeStrToTs(viewDate, startStr);
+  let newEnd = timeStrToTs(viewDate, endStr);
+  if(newStart > nowForViewDate()){
+    editWarnMsg = '開始は現在時刻より前の時刻にしてください';
+    render();
+    return;
+  }
+  if(PUNCH_ITEMS.includes(item)){
+    newEnd = newStart; // punch items are instant markers
+  }else if(newEnd < newStart){
+    editWarnMsg = '終了は開始より前の時刻にはできません';
+    render();
+    return;
+  }else if(newEnd > nowForViewDate()){
+    editWarnMsg = '終了は現在時刻より前の時刻にしてください';
+    render();
+    return;
+  }
+  editWarnMsg = '';
+  const d = new Date(newStart);
+  const key = dateKey(d);
+  const entries = await fetchEntries(d);
+  entries.push({item: item, start: newStart, end: newEnd, note: note.trim()});
+  entries.sort((a,b)=> a.start - b.start);
+  entriesCache[key] = entries;
+  persistEntries(d, entries);
+  current = null;
   persistCurrent(current);
   editingCurrent = false;
   render();
@@ -920,6 +977,17 @@ async function render(showTimeWarning){
     .slice().sort((a,b)=> a.start - b.start);
   const lastPunch = punches[punches.length-1];
 
+  const punchInBtn = document.getElementById('punchInBtn');
+  if(punchInBtn){
+    if(lastPunch && lastPunch.item === PUNCH_IN_ITEM){
+      punchInBtn.innerHTML = PUNCH_IN_ITEM + '<span class="ptime">' + fmtTime(lastPunch.start) + '</span>';
+      punchInBtn.disabled = true;
+    }else{
+      punchInBtn.textContent = PUNCH_IN_ITEM;
+      punchInBtn.disabled = false;
+    }
+  }
+
   function makeItemButton(name){
     const b = document.createElement('button');
     b.type = 'button';
@@ -939,9 +1007,10 @@ async function render(showTimeWarning){
   }
 
   const favSet = new Set(favItems.filter(n => items.includes(n)));
-  let favoriteItems = items.filter(n => favSet.has(n));
-  let otherItems = items.filter(n => !favSet.has(n));
-  if(favoriteItems.length===0){ favoriteItems = items.slice(); otherItems = []; } // never show an empty grid
+  // 出社 has its own button beside the status display, so it is not in the grid
+  let favoriteItems = items.filter(n => favSet.has(n) && n !== PUNCH_IN_ITEM);
+  let otherItems = items.filter(n => !favSet.has(n) && n !== PUNCH_IN_ITEM);
+  if(favoriteItems.length===0){ favoriteItems = items.filter(n => n !== PUNCH_IN_ITEM); otherItems = []; } // never show an empty grid
 
   const grid = document.getElementById('itemGrid');
   grid.innerHTML = '';
@@ -1050,20 +1119,26 @@ async function render(showTimeWarning){
         ).join('');
         panel.innerHTML =
           '<div class="edit-field"><label>項目</label><select class="fitem">'+curItemOptions+'</select></div>'+
-          '<div class="edit-field"><label>開始</label><input type="time" class="fstart" value="'+fmtTime(current.start)+'"></div>'+
+          '<div class="time-fields">'+
+            '<div class="edit-field"><label>開始</label><input type="time" class="fstart" value="'+fmtTime(current.start)+'"></div>'+
+            '<div class="edit-field"><label>終了</label><input type="time" class="fend" value="'+fmtTime(nowForViewDate())+'"></div>'+
+          '</div>'+
           '<div class="edit-field"><label>詳細メモ</label><input type="text" class="fnote" placeholder="詳細メモ" value="'+esc(current.note||'')+'"></div>'+
           '<div class="note-chips"></div>'+
-          (showTimeWarning ? '<div class="edit-warn">開始は現在時刻より前の時刻にしてください</div>' : '')+
+          (editWarnMsg ? '<div class="edit-warn">'+esc(editWarnMsg)+'</div>' : '')+
           '<div class="edit-actions">'+
-            '<button type="button" class="save">保存</button>'+
+            '<button type="button" class="save">記録中のまま保存</button>'+
+            '<button type="button" class="endat">この時刻で終了</button>'+
             '<button type="button" class="cancel">閉じる</button>'+
           '</div>';
         const cfitem = panel.querySelector('.fitem');
         const cfstart = panel.querySelector('.fstart');
+        const cfend = panel.querySelector('.fend');
         const cfnote = panel.querySelector('.fnote');
         wireNoteChips(panel, cfitem, cfnote);
         panel.querySelector('.save').addEventListener('click', ()=> saveCurrentEdit(cfitem.value, cfstart.value, cfnote.value));
-        panel.querySelector('.cancel').addEventListener('click', ()=> { editingCurrent=false; render(); });
+        panel.querySelector('.endat').addEventListener('click', ()=> endCurrentAt(cfitem.value, cfstart.value, cfend.value, cfnote.value));
+        panel.querySelector('.cancel').addEventListener('click', ()=> { editingCurrent=false; editWarnMsg=''; render(); });
         div.appendChild(panel);
       }
       logList.appendChild(div);
@@ -1846,6 +1921,7 @@ document.getElementById('importBackupFile').addEventListener('change', (ev)=>{
 });
 
 document.getElementById('endBtn').addEventListener('click', ()=> switchTo(null));
+document.getElementById('punchInBtn').addEventListener('click', ()=> switchTo(PUNCH_IN_ITEM));
 document.getElementById('undoBtn').addEventListener('click', ()=> undoLast());
 function changeDay(delta){
   viewDate = new Date(viewDate.getTime() + delta*86400000);
