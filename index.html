@@ -134,9 +134,11 @@
   .edit-field label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px;}
   .time-fields{display:flex;gap:8px;}
   .time-fields .edit-field{flex:1;}
+  .punch-time-form{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:-6px 0 14px;}
   .edit-panel input[type="time"],
   .edit-panel input[type="text"],
-  .edit-panel select{
+  .edit-panel select,
+  .punch-time-form input[type="time"]{
     width:100%;border:1px solid var(--line);border-radius:6px;padding:7px 8px;font-size:13px;
     font-family:inherit;background:var(--paper);color:var(--ink);
   }
@@ -275,6 +277,18 @@
     <button type="button" class="punch-in" id="punchInBtn">出社</button>
   </div>
 
+  <div class="punch-time-form" id="punchTimeForm" style="display:none;">
+    <div class="edit-field">
+      <label id="punchTimeLabel">出社時刻</label>
+      <input type="time" id="punchTimeInput">
+    </div>
+    <div class="edit-warn" id="punchTimeWarn" style="display:none;"></div>
+    <div class="edit-actions">
+      <button type="button" class="save" id="punchTimeSave">この時刻で記録</button>
+      <button type="button" class="cancel" id="punchTimeCancel">やめる</button>
+    </div>
+  </div>
+
   <div class="gridhead">
     <h2>項目</h2>
     <button id="editItemsBtn">項目を編集</button>
@@ -391,6 +405,8 @@ let storageOK = true;
 let editingIndex = null;
 let editingCurrent = false;
 let editWarnMsg = ''; // warning shown in the ongoing record's edit panel
+let punchState = null; // last punch item of the viewed day: '出社', '退社', or null
+let punchTimeTarget = null; // punch item being entered with a chosen time on a non-today date
 let showItemEditor = false;
 let editingItemName = null; // item currently being renamed in the editor panel
 let showPeriodPanel = false;
@@ -977,15 +993,16 @@ async function render(showTimeWarning){
     .slice().sort((a,b)=> a.start - b.start);
   const lastPunch = punches[punches.length-1];
 
+  punchState = lastPunch ? lastPunch.item : null;
   const punchInBtn = document.getElementById('punchInBtn');
   if(punchInBtn){
-    if(lastPunch && lastPunch.item === PUNCH_IN_ITEM){
-      punchInBtn.innerHTML = PUNCH_IN_ITEM + '<span class="ptime">' + fmtTime(lastPunch.start) + '</span>';
-      punchInBtn.disabled = true;
-    }else{
-      punchInBtn.textContent = PUNCH_IN_ITEM;
-      punchInBtn.disabled = false;
-    }
+    // the button beside the status display is 出社, and while 出社中 it is 退社;
+    // the last punch time is shown underneath
+    const nextPunch = punchState === '出社' ? '退社' : '出社';
+    punchInBtn.innerHTML = nextPunch + (lastPunch
+      ? '<span class="ptime">' + esc(lastPunch.item) + ' ' + fmtTime(lastPunch.start) + '</span>'
+      : '');
+    punchInBtn.disabled = false;
   }
 
   function makeItemButton(name){
@@ -1007,10 +1024,10 @@ async function render(showTimeWarning){
   }
 
   const favSet = new Set(favItems.filter(n => items.includes(n)));
-  // 出社 has its own button beside the status display, so it is not in the grid
-  let favoriteItems = items.filter(n => favSet.has(n) && n !== PUNCH_IN_ITEM);
-  let otherItems = items.filter(n => !favSet.has(n) && n !== PUNCH_IN_ITEM);
-  if(favoriteItems.length===0){ favoriteItems = items.filter(n => n !== PUNCH_IN_ITEM); otherItems = []; } // never show an empty grid
+  // 出社/退社 have their own button beside the status display, so they are not in the grid
+  let favoriteItems = items.filter(n => favSet.has(n) && !PUNCH_ITEMS.includes(n));
+  let otherItems = items.filter(n => !favSet.has(n) && !PUNCH_ITEMS.includes(n));
+  if(favoriteItems.length===0){ favoriteItems = items.filter(n => !PUNCH_ITEMS.includes(n)); otherItems = []; } // never show an empty grid
 
   const grid = document.getElementById('itemGrid');
   grid.innerHTML = '';
@@ -1921,11 +1938,69 @@ document.getElementById('importBackupFile').addEventListener('change', (ev)=>{
 });
 
 document.getElementById('endBtn').addEventListener('click', ()=> switchTo(null));
-document.getElementById('punchInBtn').addEventListener('click', ()=> switchTo(PUNCH_IN_ITEM));
+
+// the button beside the status display: 出社, or 退社 while 出社中.
+// On a day other than today, ask for the time instead of using the current time.
+function hidePunchTimeForm(){
+  punchTimeTarget = null;
+  const form = document.getElementById('punchTimeForm');
+  if(form) form.style.display = 'none';
+}
+function onPunchButton(){
+  const target = punchState === '出社' ? '退社' : '出社';
+  if(isToday(viewDate)){
+    hidePunchTimeForm();
+    switchTo(target);
+    return;
+  }
+  punchTimeTarget = target;
+  document.getElementById('punchTimeLabel').textContent =
+    fmtDateLabel(viewDate) + 'の' + target + '時刻';
+  document.getElementById('punchTimeInput').value = fmtTime(Date.now());
+  document.getElementById('punchTimeWarn').style.display = 'none';
+  document.getElementById('punchTimeForm').style.display = 'block';
+}
+async function savePunchTime(){
+  if(!punchTimeTarget) return;
+  const warn = document.getElementById('punchTimeWarn');
+  const timeStr = document.getElementById('punchTimeInput').value;
+  if(!timeStr){
+    warn.textContent = '時刻を入れてください';
+    warn.style.display = 'block';
+    return;
+  }
+  const ts = timeStrToTs(viewDate, timeStr);
+  const entries = await fetchEntries(viewDate);
+  const punches = entries.filter(e => PUNCH_ITEMS.includes(e.item))
+    .slice().sort((a,b)=> a.start - b.start);
+  if(punches.some(e => e.start === ts)){
+    warn.textContent = '同じ時刻に打刻があります';
+    warn.style.display = 'block';
+    return;
+  }
+  // punches must alternate around the chosen time as well
+  const prev = punches.filter(e => e.start < ts).pop();
+  const next = punches.find(e => e.start > ts);
+  if((prev && prev.item === punchTimeTarget) || (next && next.item === punchTimeTarget)){
+    warn.textContent = 'その時刻だと' + punchTimeTarget + 'が続いてしまいます';
+    warn.style.display = 'block';
+    return;
+  }
+  entries.push({item: punchTimeTarget, start: ts, end: ts, note: ''});
+  entries.sort((a,b)=> a.start - b.start);
+  entriesCache[dateKey(viewDate)] = entries;
+  persistEntries(viewDate, entries);
+  hidePunchTimeForm();
+  render();
+}
+document.getElementById('punchInBtn').addEventListener('click', onPunchButton);
+document.getElementById('punchTimeSave').addEventListener('click', savePunchTime);
+document.getElementById('punchTimeCancel').addEventListener('click', hidePunchTimeForm);
 document.getElementById('undoBtn').addEventListener('click', ()=> undoLast());
 function changeDay(delta){
   viewDate = new Date(viewDate.getTime() + delta*86400000);
   editingIndex=null; editingCurrent=false; gridSelStart=null; gridSelEnd=null;
+  hidePunchTimeForm();
   render();
 }
 document.getElementById('prevDay').addEventListener('click', ()=> changeDay(-1));
@@ -1973,7 +2048,7 @@ document.addEventListener('click', (ev)=>{
 }, true);
 document.getElementById('editItemsBtn').addEventListener('click', ()=>{ showItemEditor = !showItemEditor; render(); });
 document.getElementById('moreItemsBtn').addEventListener('click', ()=>{ showAllItems = !showAllItems; render(); });
-document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = new Date(); editingIndex=null; editingCurrent=false; gridSelStart=null; gridSelEnd=null; render(); });
+document.getElementById('backToday').addEventListener('click', ()=>{ viewDate = new Date(); editingIndex=null; editingCurrent=false; gridSelStart=null; gridSelEnd=null; hidePunchTimeForm(); render(); });
 
 (async function init(){
   try{ document.getElementById('nameInput').value = fetchPersonName(); }catch(e){}
