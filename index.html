@@ -47,6 +47,8 @@
   button.item-btn.active{background:var(--accent);border-color:var(--accent);color:#fff;}
   button.item-btn.break{border-style:dashed;}
   button.item-btn.punch{border-color:var(--ink);}
+  button.item-btn:disabled{opacity:.55;cursor:default;}
+  button.item-btn:disabled:active{transform:none;}
 
   .item-editor{
     background:var(--panel);border:1px solid var(--line);border-radius:10px;
@@ -528,6 +530,17 @@ async function fetchItems(){
 
 async function switchTo(item){
   const now = nowForViewDate();
+  if(item !== null && PUNCH_ITEMS.includes(item)){
+    // punch items alternate: while 出社中 (last punch is 出社) 出社 cannot be
+    // pressed again, and likewise for 退社. After 退社, 出社 can be pressed
+    // again (再出社), so two of the same in a day is fine.
+    // A blocked press does nothing and does not end the ongoing record either.
+    const existing = await fetchEntries(new Date(now));
+    const punches = existing.filter(e => PUNCH_ITEMS.includes(e.item))
+      .slice().sort((a,b)=> a.start - b.start);
+    const lastPunch = punches[punches.length-1];
+    if(lastPunch && lastPunch.item === item) return;
+  }
   if(current){
     const d = new Date(current.start);
     const key = dateKey(d);
@@ -600,6 +613,7 @@ async function copyEntry(index){
   const entries = await fetchEntries(viewDate);
   const e = entries[index];
   if(!e) return;
+  if(PUNCH_ITEMS.includes(e.item)) return; // punch items are not copied; press the button instead
   const copy = {item: e.item, start: e.start, end: e.end, note: e.note || ''};
   entries.push(copy);
   entries.sort((a,b)=> a.start - b.start);
@@ -899,6 +913,13 @@ async function render(showTimeWarning){
 
   renderItemEditor();
 
+  const entries = await fetchEntries(viewDate);
+  // punch items alternate: the last punch of the day is the current state
+  // (出社中 or 退社中), and that same button cannot be pressed again
+  const punches = entries.filter(e => PUNCH_ITEMS.includes(e.item))
+    .slice().sort((a,b)=> a.start - b.start);
+  const lastPunch = punches[punches.length-1];
+
   function makeItemButton(name){
     const b = document.createElement('button');
     b.type = 'button';
@@ -906,8 +927,14 @@ async function render(showTimeWarning){
       + (name==='休憩' ? ' break' : '')
       + (PUNCH_ITEMS.includes(name) ? ' punch' : '')
       + (currentBelongsToView && current.item===name ? ' active' : '');
-    b.textContent = name;
-    b.addEventListener('click', ()=> switchTo(name));
+    if(lastPunch && lastPunch.item === name){
+      // currently in this state: show the time and do not allow pressing again
+      b.textContent = name + ' ' + fmtTime(lastPunch.start);
+      b.disabled = true;
+    }else{
+      b.textContent = name;
+      b.addEventListener('click', ()=> switchTo(name));
+    }
     return b;
   }
 
@@ -939,7 +966,6 @@ async function render(showTimeWarning){
     otherGrid.innerHTML = '';
   }
 
-  const entries = await fetchEntries(viewDate);
   const logList = document.getElementById('logList');
   logList.innerHTML = '';
   const hasOngoingToday = currentBelongsToView;
@@ -960,8 +986,7 @@ async function render(showTimeWarning){
           '<span class="dur">'+(e.end===e.start ? '打刻' : fmtDur(e.end-e.start))+'</span>'+
         '</div>' + noteHtml +
         '<div class="entry-actions">'+
-          (PUNCH_ITEMS.includes(e.item) ? '' : '<button type="button" class="resume">▶ 再開</button>')+
-          '<button type="button" class="copy">複写</button>'+
+          (PUNCH_ITEMS.includes(e.item) ? '' : '<button type="button" class="resume">▶ 再開</button><button type="button" class="copy">複写</button>')+
         '</div>';
       div.querySelector('.entry-main').addEventListener('click', ()=> openEdit(idx));
       const noteEl = div.querySelector('.note');
@@ -1049,7 +1074,12 @@ async function render(showTimeWarning){
   const sumList = document.getElementById('summaryList');
   const totals = {};
   const noteTotals = {};
+  const punchTimes = {}; // punch items show their time, not minutes
   entries.forEach(e=>{
+    if(PUNCH_ITEMS.includes(e.item)){
+      (punchTimes[e.item] = punchTimes[e.item] || []).push(e.start);
+      return;
+    }
     const dur = e.end - e.start;
     totals[e.item] = (totals[e.item]||0) + dur;
     if(dur > 0){
@@ -1066,9 +1096,9 @@ async function render(showTimeWarning){
     }
   }
   const keys = Object.keys(totals);
-  if(keys.length>0){
+  if(keys.length>0 || Object.keys(punchTimes).length>0){
     sumBlock.style.display='block';
-    sumList.innerHTML = summaryHtml(totals, noteTotals);
+    sumList.innerHTML = summaryHtml(totals, noteTotals, punchTimes);
   }else{
     sumBlock.style.display='none';
   }
@@ -1076,10 +1106,16 @@ async function render(showTimeWarning){
   renderTimeGrid(entries);
 }
 
-// item totals with a per-note (content) breakdown underneath each item
-function summaryHtml(totals, noteTotals){
+// item totals with a per-note (content) breakdown underneath each item;
+// punch items (出社/退社) are shown first with their time instead of minutes
+function summaryHtml(totals, noteTotals, punchTimes){
+  const punchHtml = PUNCH_ITEMS
+    .filter(k => punchTimes && punchTimes[k] && punchTimes[k].length>0)
+    .map(k => '<div class="sum-row"><span>'+esc(k)+'</span><span class="dur">'
+      + punchTimes[k].slice().sort((a,b)=>a-b).map(fmtTime).join('、') + '</span></div>')
+    .join('');
   const keys = Object.keys(totals).sort((a,b)=>totals[b]-totals[a]);
-  return keys.map(k=>{
+  return punchHtml + keys.map(k=>{
     let html = '<div class="sum-row"><span>'+esc(k)+'</span><span class="dur">'+fmtDur(totals[k])+'</span></div>';
     const subs = Object.keys(noteTotals)
       .filter(nk => nk.split('\u0000')[0] === k)
@@ -1174,7 +1210,9 @@ function renderGridForm(){
   const hi = Math.max(gridSelStart, gridSelEnd);
   const startMin = lo;
   const endMin = hi + GRID_STEP_MIN;
-  const itemOptions = items.map(n => '<option value="'+esc(n)+'">'+esc(n)+'</option>').join('');
+  // punch items are not added from the time grid; use the item buttons instead
+  const itemOptions = items.filter(n => !PUNCH_ITEMS.includes(n))
+    .map(n => '<option value="'+esc(n)+'">'+esc(n)+'</option>').join('');
   form.innerHTML =
     '<div class="grid-form-inner">'+
       '<div class="grid-range">'+fmtMinOfDay(startMin)+' 〜 '+fmtMinOfDay(endMin)+'（'+fmtDur((endMin-startMin)*60000)+'）</div>'+
@@ -1279,7 +1317,13 @@ async function renderPeriodSummary(){
     const entries = await fetchEntries(day);
     let dayTotal = 0;
     const dayItems = {};
+    const dayPunch = [];
     entries.forEach(en=>{
+      if(PUNCH_ITEMS.includes(en.item)){
+        // punch items show their time in the day row, not minutes in the totals
+        dayPunch.push(en.item + ' ' + fmtTime(en.start));
+        return;
+      }
       const dur = en.end - en.start;
       dayTotal += dur;
       dayItems[en.item] = (dayItems[en.item]||0) + dur;
@@ -1302,13 +1346,13 @@ async function renderPeriodSummary(){
       ongoing = true;
     }
     if(entries.length>0 || ongoing){
-      dayRows.push({date: day, totalMs: dayTotal, items: dayItems, ongoing});
+      dayRows.push({date: day, totalMs: dayTotal, items: dayItems, punch: dayPunch, ongoing});
     }
   }
 
   const sumList = document.getElementById('periodSummaryList');
   const keys = Object.keys(totals).sort((a,b)=>totals[b]-totals[a]);
-  if(keys.length===0){
+  if(keys.length===0 && dayRows.length===0){
     sumList.innerHTML = '<div class="empty">この期間の記録はありません</div>';
   }else{
     sumList.innerHTML = summaryHtml(totals, noteTotals);
@@ -1321,7 +1365,8 @@ async function renderPeriodSummary(){
     dayList.innerHTML = dayRows.map(row=>{
       const wd = ['日','月','火','水','木','金','土'][row.date.getDay()];
       const label = (row.date.getMonth()+1)+'/'+row.date.getDate()+'('+wd+')';
-      const topItems = Object.keys(row.items).sort((a,b)=>row.items[b]-row.items[a]).join('・');
+      const topItems = (row.punch || []).concat(
+        Object.keys(row.items).sort((a,b)=>row.items[b]-row.items[a])).join('・');
       const isToday = dateKey(row.date)===todayKey;
       return '<div class="pday'+(isToday?' today':'')+'" data-key="'+dateKey(row.date)+'">'+
         '<div class="pday-main"><span>'+label+'</span><span class="pday-total">'+fmtDur(row.totalMs)+(row.ongoing?'(進行中)':'')+'</span></div>'+
