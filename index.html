@@ -303,7 +303,7 @@
   </div>
   <div class="grid" id="otherItemGrid" style="display:none; margin-top:8px;"></div>
 
-  <div class="endrow">
+  <div class="endrow" id="endRow" style="display:none;">
     <button class="end-btn" id="endBtn">■ ここで終了(記録を止める)</button>
   </div>
 
@@ -992,6 +992,10 @@ async function render(showTimeWarning){
   }
   if(currentBelongsToView && currentIsRealToday) tickTimer();
   else if(timerEl && currentBelongsToView) timerEl.textContent = '';
+
+  // 「ここで終了」 is shown only while an item is being recorded on the viewed day
+  const endRow = document.getElementById('endRow');
+  if(endRow) endRow.style.display = currentBelongsToView ? '' : 'none';
 
   renderItemEditor();
 
