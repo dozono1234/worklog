@@ -713,7 +713,7 @@ function openCurrentEdit(){
 
 async function saveCurrentEdit(item, startStr, note){
   if(!current) return;
-  if(!items.includes(item)) return;
+  if(!items.includes(item) && !PUNCH_ITEMS.includes(item)) return;
   const newStart = timeStrToTs(viewDate, startStr);
   if(newStart > nowForViewDate()){
     editWarnMsg = '開始は現在時刻より前の時刻にしてください';
@@ -748,7 +748,7 @@ async function saveCurrentEdit(item, startStr, note){
 // applying any item/start/note changes made in the same edit panel
 async function endCurrentAt(item, startStr, endStr, note){
   if(!current) return;
-  if(!items.includes(item)) return;
+  if(!items.includes(item) && !PUNCH_ITEMS.includes(item)) return;
   if(!endStr){
     editWarnMsg = '終了時刻を入れてください';
     render();
@@ -791,7 +791,7 @@ async function saveEdit(index, item, startStr, endStr, note){
   const entries = await fetchEntries(viewDate);
   const e = entries[index];
   if(!e) return;
-  if(!items.includes(item)) return;
+  if(!items.includes(item) && !PUNCH_ITEMS.includes(item)) return;
   const newStart = timeStrToTs(viewDate, startStr);
   let newEnd = timeStrToTs(viewDate, endStr);
   if(PUNCH_ITEMS.includes(item)){
@@ -816,6 +816,7 @@ async function saveEdit(index, item, startStr, endStr, note){
 function addItem(name){
   name = name.trim();
   if(!name) return;
+  if(PUNCH_ITEMS.includes(name)) return; // punch items are not part of the item list
   if(items.includes(name)) return;
   items.push(name);
   persistItems();
@@ -839,7 +840,11 @@ function toggleFavorite(name){
   render();
 }
 function moveItem(index, dir){
-  const newIndex = index + dir;
+  // punch items are not shown in the item editor, so skip over them
+  let newIndex = index + dir;
+  while(newIndex >= 0 && newIndex < items.length && PUNCH_ITEMS.includes(items[newIndex])){
+    newIndex += dir;
+  }
   if(newIndex < 0 || newIndex >= items.length) return;
   const tmp = items[index];
   items[index] = items[newIndex];
@@ -900,7 +905,11 @@ function renderItemEditor(){
   const box = document.getElementById('itemEditor');
   box.style.display = showItemEditor ? 'block' : 'none';
   if(!showItemEditor) { box.innerHTML=''; return; }
-  box.innerHTML = items.map((name, idx) =>
+  // punch items （出社/退社） are not part of the item list shown here;
+  // they stay in the data so past records and totals keep working
+  const visibleItems = items.map((name, idx)=>({name, idx}))
+    .filter(x => !PUNCH_ITEMS.includes(x.name));
+  box.innerHTML = visibleItems.map(({name, idx}, vi) =>
     editingItemName===name
       ? ('<div class="row editing">'+
           '<input type="text" class="renameInput" value="'+esc(name)+'">'+
@@ -909,8 +918,8 @@ function renderItemEditor(){
         '</div>')
       : ('<div class="row">'+
           '<div class="reorder">'+
-            '<button type="button" class="upbtn" data-idx="'+idx+'"'+(idx===0?' disabled':'')+'>↑</button>'+
-            '<button type="button" class="downbtn" data-idx="'+idx+'"'+(idx===items.length-1?' disabled':'')+'>↓</button>'+
+            '<button type="button" class="upbtn" data-idx="'+idx+'"'+(vi===0?' disabled':'')+'>↑</button>'+
+            '<button type="button" class="downbtn" data-idx="'+idx+'"'+(vi===visibleItems.length-1?' disabled':'')+'>↓</button>'+
           '</div>'+
           '<button type="button" class="favbtn" data-name="'+esc(name)+'" title="よく使う項目として表示">'+(favItems.includes(name)?'★':'☆')+'</button>'+
           '<span class="rowname editbtn" data-name="'+esc(name)+'">'+esc(name)+'</span>'+
@@ -1085,7 +1094,8 @@ async function render(showTimeWarning){
       if(editingIndex===idx){
         const panel = document.createElement('div');
         panel.className = 'edit-panel';
-        const itemOptions = items.map(n =>
+        // punch items stay selectable here even though they are not in the item list
+        const itemOptions = items.concat(PUNCH_ITEMS.filter(n => !items.includes(n))).map(n =>
           '<option value="'+esc(n)+'"'+(n===e.item ? ' selected' : '')+'>'+esc(n)+'</option>'
         ).join('');
         panel.innerHTML =
@@ -1131,7 +1141,7 @@ async function render(showTimeWarning){
       if(editingCurrent){
         const panel = document.createElement('div');
         panel.className = 'edit-panel';
-        const curItemOptions = items.map(n =>
+        const curItemOptions = items.concat(PUNCH_ITEMS.filter(n => !items.includes(n))).map(n =>
           '<option value="'+esc(n)+'"'+(n===current.item ? ' selected' : '')+'>'+esc(n)+'</option>'
         ).join('');
         panel.innerHTML =
